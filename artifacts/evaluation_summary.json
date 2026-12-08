@@ -1,0 +1,82 @@
+{
+  "baseline": {
+    "split": "baseline",
+    "total_files": 20,
+    "valid_samples": 20,
+    "invalid_samples": 0,
+    "invalid_logs": [],
+    "accuracy_pct": 100.0,
+    "per_class": {
+      "uav": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 10
+      },
+      "bird": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 10
+      }
+    },
+    "macro_f1": 1.0,
+    "confusion_matrix_labels": [
+      "uav",
+      "bird"
+    ],
+    "confusion_matrix": [
+      [
+        10,
+        0
+      ],
+      [
+        0,
+        10
+      ]
+    ],
+    "rotor_freq_mae_hz": 0.45,
+    "rotor_freq_rmse_hz": 0.474,
+    "avg_processing_time_ms": 16.689
+  },
+  "advanced": {
+    "split": "advanced",
+    "total_files": 20,
+    "valid_samples": 20,
+    "invalid_samples": 0,
+    "invalid_logs": [],
+    "accuracy_pct": 100.0,
+    "per_class": {
+      "uav": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 10
+      },
+      "bird": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 10
+      }
+    },
+    "macro_f1": 1.0,
+    "confusion_matrix_labels": [
+      "uav",
+      "bird"
+    ],
+    "confusion_matrix": [
+      [
+        10,
+        0
+      ],
+      [
+        0,
+        10
+      ]
+    ],
+    "rotor_freq_mae_hz": 0.21,
+    "rotor_freq_rmse_hz": 0.267,
+    "avg_processing_time_ms": 11.962
+  }
+}

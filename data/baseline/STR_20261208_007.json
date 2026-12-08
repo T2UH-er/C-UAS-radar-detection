@@ -1,0 +1,27 @@
+{
+  "sample_id": "STR_20261208_007",
+  "version": "v1.0",
+  "timestamp": 1796727735.394,
+  "fs": 10000.0,
+  "fc": 5800000000.0,
+  "stft_params": {
+    "window": "Hanning",
+    "nperseg": 128,
+    "overlap_pct": 75,
+    "noverlap": 96,
+    "hop_size": 32,
+    "nfft": 256
+  },
+  "tensor_file": "data/baseline/STR_20261208_007.npy",
+  "tensor_shape": [
+    1,
+    10000
+  ],
+  "dtype": "complex64",
+  "scale": "linear",
+  "range": 338.51,
+  "azimuth": -22.01,
+  "elevation": 8.31,
+  "snr_db": 15.0,
+  "clutter_level": "none"
+}

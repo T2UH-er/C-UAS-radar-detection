@@ -1,0 +1,12 @@
+{
+  "sample_id": "STR_20261208_114",
+  "version": "v1.0",
+  "class": "bird",
+  "num_rotors": null,
+  "rotor_freq": null,
+  "flapping_freq": 5.0,
+  "motion_state": "forward_flight",
+  "radial_velocity": 4.577,
+  "aspect_angle_deg": 49.28,
+  "snr_db": 3.33
+}

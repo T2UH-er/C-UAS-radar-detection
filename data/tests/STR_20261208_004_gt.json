@@ -1,0 +1,12 @@
+{
+  "sample_id": "STR_20261208_004",
+  "version": "v1.0",
+  "class": "uav",
+  "num_rotors": 4,
+  "rotor_freq": 120.0,
+  "flapping_freq": null,
+  "motion_state": "forward_flight",
+  "radial_velocity": 8.66,
+  "aspect_angle_deg": 30.0,
+  "snr_db": 15.0
+}
