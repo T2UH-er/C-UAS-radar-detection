@@ -1,348 +1,273 @@
 """
-evaluate.py
-===========
-Automated Validator & 2-Class Evaluator (uav vs bird) per Agreement.xlsx.
+evaluate.py — Trình đánh giá tự động (sheet Evaluator_Metrics của Baseline v1.0).
 
-Exports:
-  - artifacts/predictions_3col.csv       (3 columns: Filename, label_goc, label_du_doan)
-  - artifacts/evaluation_detailed.csv    (full per-sample metrics & bandwidth)
-  - artifacts/evaluation_summary.json    (Agreement metrics summary)
-  - artifacts/predictions/<split>/<sample_id>_pred.json
-  - artifacts/cw_stft_uav_vs_bird.png
-  - artifacts/cw_bandwidth_eval_vs_T0.png
-  - artifacts/cw_confusion_matrix.png
-  - artifacts/cw_snr_accuracy.png
+    python src/evaluator/evaluate.py --pred-dir artifacts/predictions --gt-dir data/tests \
+                                     --data-dir data/baseline --out-dir artifacts/evaluation
 
-Run from repo root:
-  python src/evaluator/evaluate.py
+Đầu ra:
+  results.csv         3 cột: filename, label_goc, label_du_doan   (yêu cầu dòng 26 Baseline)
+  metrics.json        Acc, P/R/F1 từng lớp, CM 3×3, MAE/RMSE rotor_freq, Time_avg, ROC–AUC, lỗi validator
+  roc_curve.csv       ROC: mỗi dòng = 1 ngưỡng T0 → TP, FP, TN, FN, TPR, FPR, Accuracy
+  confusion_matrix.png, accuracy_vs_snr.png, roc_auc.png
+  evaluator.log       các mẫu bị loại (mismatch_id, invalid_tensor_shape, corrupted_data_nan,
+                      out_of_range_parameter)
+
+ROC–AUC (uav = lớp dương, điểm số = bandwidth micro-Doppler B trong file dự đoán):
+  quét ngưỡng T0 từ cao xuống thấp, mỗi T0 dự đoán "uav nếu B > T0" →
+  TPR = uav đoán đúng / tổng uav,  FPR = chim bị đoán nhầm là uav / tổng chim.
+  AUC = diện tích dưới đường ROC = xác suất 1 drone ngẫu nhiên có B lớn hơn 1 chim ngẫu nhiên
+  (1.0 = tách hoàn toàn, 0.5 = đoán mò). Ngưỡng được đặt giữa 2 giá trị B liên tiếp nên đường ROC
+  đi qua đủ mọi điểm làm việc có thể có.
 """
-
 from __future__ import annotations
 
-import glob
-import json
-import os
+import argparse
+import csv
 import sys
-from typing import Any, Dict, List
+from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
-from sklearn.metrics import accuracy_score, confusion_matrix, precision_recall_fscore_support
 
-REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-if REPO_ROOT not in sys.path:
-    sys.path.insert(0, REPO_ROOT)
-
-from src.algorithm.micro_doppler_bw import detect_uav_or_bird
-from src.evaluator.validator import validate_sample
-
-CLASSES = ["uav", "bird"]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common.cuas_common import CLASSES, REPO_ROOT, BaselineError, load_json, load_sample, save_json  # noqa: E402
 
 
-def evaluate_split(
-    split_name: str,
-    split_dir: str,
-    tests_dir: str,
-    config: Dict[str, Any],
-    pred_out_dir: str,
-) -> Dict[str, Any]:
-    meta_files = sorted(glob.glob(os.path.join(split_dir, "STR_*.json")))
-    os.makedirs(pred_out_dir, exist_ok=True)
+def confusion(y_true, y_pred, labels=CLASSES):
+    cm = np.zeros((len(labels), len(labels)), dtype=int)       # hàng = thật, cột = dự đoán
+    for a, b in zip(y_true, y_pred):
+        cm[labels.index(a), labels.index(b)] += 1
+    return cm
 
-    records: List[Dict[str, Any]] = []
-    invalid_logs: List[Dict[str, Any]] = []
-    demo_diags: Dict[str, Dict[str, Any]] = {}
 
-    for meta_path in meta_files:
-        sample_id = os.path.splitext(os.path.basename(meta_path))[0]
-        gt_path = os.path.join(tests_dir, f"{sample_id}_gt.json")
+def prf(cm, i):
+    tp = cm[i, i]
+    p = tp / cm[:, i].sum() if cm[:, i].sum() else None        # Precision
+    r = tp / cm[i, :].sum() if cm[i, :].sum() else None        # Recall
+    f1 = 2 * p * r / (p + r) if p is not None and r is not None and (p + r) > 0 else None
+    return p, r, f1
 
-        is_valid, errs, meta, gt, iq_tensor = validate_sample(
-            meta_json_path=meta_path,
-            gt_json_path=gt_path,
-            config=config,
-            repo_root=REPO_ROOT,
-        )
-        if not is_valid or meta is None or gt is None or iq_tensor is None:
-            invalid_logs.append({"sample_id": sample_id, "errors": errs})
-            continue
 
-        result, diag = detect_uav_or_bird(
-            iq_tensor=iq_tensor,
-            fs=float(meta["fs"]),
-            config=config,
-            sample_id=sample_id,
-        )
+def roc_sweep(score, is_pos):
+    """ROC khi quét ngưỡng: dự đoán dương (uav) nếu score > T.
 
-        pred_path = os.path.join(pred_out_dir, f"{sample_id}_pred.json")
-        with open(pred_path, "w", encoding="utf-8") as f:
-            json.dump(result, f, indent=2)
+    Ngưỡng = trên giá trị lớn nhất (không mẫu nào dương), giữa mọi cặp giá trị liên tiếp, dưới giá trị
+    nhỏ nhất (mọi mẫu dương) → đủ mọi điểm làm việc. Trả về dict các mảng (ngưỡng giảm dần) + AUC.
+    """
+    s = np.asarray(score, dtype=float)
+    y = np.asarray(is_pos, dtype=bool)
+    u = np.unique(s)                                                    # tăng dần
+    thr = np.concatenate([[u[-1] + 1.0], ((u[:-1] + u[1:]) / 2)[::-1], [u[0] - 1.0]])
+    pred = s[None, :] > thr[:, None]                                    # [ngưỡng, mẫu]
+    tp = (pred & y).sum(axis=1); fp = (pred & ~y).sum(axis=1)
+    n_pos, n_neg = int(y.sum()), int((~y).sum())
+    tn, fn = n_neg - fp, n_pos - tp
+    tpr, fpr = tp / n_pos, fp / n_neg
+    auc = float(np.sum(np.diff(fpr) * (tpr[1:] + tpr[:-1]) / 2))       # hình thang (mẫu hòa → ½)
+    acc = 100.0 * (tp + tn) / (n_pos + n_neg)
+    return dict(threshold=thr, tp=tp, fp=fp, tn=tn, fn=fn, tpr=tpr, fpr=fpr, acc=acc, auc=auc,
+                n_pos=n_pos, n_neg=n_neg)
 
-        gt_class = str(gt["class"])
-        if gt_class not in demo_diags:
-            demo_diags[gt_class] = {"result": result, "gt": gt, "diag": diag}
 
-        gt_f_rot = gt.get("rotor_freq")
-        f_rot_err = (
-            abs(float(result["estimated_rotor_freq_hz"]) - float(gt_f_rot))
-            if (gt_class == "uav" and gt_f_rot is not None and result["predicted_class"] == "uav")
-            else None
-        )
+def roc_outputs(roc, bw, is_pos, snr, T0, out):
+    """Ghi roc_curve.csv + roc_auc.png, trả về khối 'roc' cho metrics.json."""
+    with open(out / "roc_curve.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["threshold_T0_hz", "TP", "FP", "TN", "FN", "TPR", "FPR", "accuracy_pct"])
+        for i in range(roc["threshold"].size):
+            w.writerow([f"{roc['threshold'][i]:.1f}", roc["tp"][i], roc["fp"][i], roc["tn"][i], roc["fn"][i],
+                        f"{roc['tpr'][i]:.4f}", f"{roc['fpr'][i]:.4f}", f"{roc['acc'][i]:.1f}"])
+    bw, y = np.asarray(bw, float), np.asarray(is_pos, bool)
+    gap = (float(bw[~y].max()), float(bw[y].min())) if bw[y].min() > bw[~y].max() else None
+    t0_point = None
+    if T0 is not None:
+        tp0 = int(((bw > T0) & y).sum()); fp0 = int(((bw > T0) & ~y).sum())
+        t0_point = (fp0 / roc["n_neg"], tp0 / roc["n_pos"])
 
-        records.append(
-            {
-                "Filename": f"{sample_id}.npy",
-                "split": split_name,
-                "sample_id": sample_id,
-                "label_goc": gt_class,
-                "label_du_doan": result["predicted_class"],
-                "correct": int(gt_class == result["predicted_class"]),
-                "bandwidth_hz": diag["bandwidth_hz"],
-                "threshold_T0_hz": diag["threshold_T0_hz"],
-                "confidence_score": result["confidence_score"],
-                "snr_db": float(meta["snr_db"]),
-                "gt_radial_velocity": float(gt.get("radial_velocity", 0.0)),
-                "est_doppler_hz": result["estimated_doppler_shift_hz"],
-                "gt_rotor_freq_hz": gt_f_rot,
-                "est_rotor_freq_hz": result["estimated_rotor_freq_hz"],
-                "rotor_freq_abs_err_hz": f_rot_err,
-                "processing_time_ms": result["processing_time_ms"],
-            }
-        )
+    fig, ax = plt.subplots(1, 3, figsize=(16, 4.6))
+    # (a) đường ROC
+    ax[0].plot(roc["fpr"], roc["tpr"], ".-", color="tab:blue", lw=2,
+               label=f"B làm điểm số (AUC = {roc['auc']:.3f})")
+    ax[0].plot([0, 1], [0, 1], ls=":", color="gray", label="đoán mò (AUC = 0.5)")
+    if t0_point is not None:
+        ax[0].plot(*t0_point, "o", ms=10, color="k", mfc="none", mew=2, label=f"T0 = {T0:.0f} Hz đang dùng")
+    ax[0].set(xlabel="FPR = chim bị đoán là drone", ylabel="TPR = drone đoán đúng", xlim=(-0.02, 1.02),
+              ylim=(-0.02, 1.02), title=f"ROC — {roc['n_pos']} drone, {roc['n_neg']} chim")
+    ax[0].legend(loc="lower right", fontsize=8); ax[0].grid(alpha=.3); ax[0].set_aspect("equal")
+    # (b) TPR, FPR, Accuracy theo từng ngưỡng T0
+    hi = float(bw.max()) * 1.08 + 1.0
+    grid = np.linspace(0.0, hi, 600)
+    pred = bw[None, :] > grid[:, None]
+    tpr_g = (pred & y).sum(axis=1) / roc["n_pos"]; fpr_g = (pred & ~y).sum(axis=1) / roc["n_neg"]
+    acc_g = ((pred & y).sum(axis=1) + (~pred & ~y).sum(axis=1)) / bw.size
+    ax[1].plot(grid, 100 * tpr_g, color="tab:red", lw=2, label="TPR (drone đúng)")
+    ax[1].plot(grid, 100 * fpr_g, color="tab:green", lw=2, label="FPR (chim nhầm)")
+    ax[1].plot(grid, 100 * acc_g, color="k", lw=1.5, ls="--", label="Accuracy")
+    if gap is not None:
+        ax[1].axvspan(*gap, color="gold", alpha=.25, label=f"Acc 100 %: {gap[0]:.0f}–{gap[1]:.0f} Hz")
+    if T0 is not None:
+        ax[1].axvline(T0, color="k", lw=1, label=f"T0 = {T0:.0f} Hz")
+    ax[1].set(xlabel="Ngưỡng T0 [Hz]  (B > T0 → drone)", ylabel="[%]", ylim=(-3, 103),
+              title="Kết quả theo từng ngưỡng T0")
+    ax[1].legend(fontsize=8, loc="best"); ax[1].grid(alpha=.3)
+    # (c) B của từng mẫu
+    s = np.asarray(snr, float)
+    xs = s if np.isfinite(s).all() else np.arange(bw.size)
+    ax[2].scatter(xs[y], bw[y], color="tab:red", s=28, label="drone")
+    ax[2].scatter(xs[~y], bw[~y], color="tab:green", s=28, label="chim")
+    if T0 is not None:
+        ax[2].axhline(T0, color="k", lw=1, ls="--", label=f"T0 = {T0:.0f} Hz")
+    ax[2].set(xlabel="SNR [dB]" if xs is s else "mẫu", ylabel="Bandwidth B [Hz]",
+              title="B từng mẫu (tập đánh giá)")
+    ax[2].legend(fontsize=8); ax[2].grid(alpha=.3)
+    fig.tight_layout(); fig.savefig(out / "roc_auc.png", dpi=150); plt.close(fig)
 
-    y_true = [r["label_goc"] for r in records]
-    y_pred = [r["label_du_doan"] for r in records]
-
-    acc = float(accuracy_score(y_true, y_pred)) * 100.0
-    prec, rec, f1, supp = precision_recall_fscore_support(
-        y_true, y_pred, labels=CLASSES, zero_division=0
-    )
-    cm = confusion_matrix(y_true, y_pred, labels=CLASSES)
-    f_errs = [r["rotor_freq_abs_err_hz"] for r in records if r["rotor_freq_abs_err_hz"] is not None]
-    mae_hz = float(np.mean(f_errs)) if f_errs else 0.0
-    rmse_hz = float(np.sqrt(np.mean(np.square(f_errs)))) if f_errs else 0.0
-    avg_ms = float(np.mean([r["processing_time_ms"] for r in records])) if records else 0.0
-
-    metrics = {
-        "split": split_name,
-        "total_files": len(meta_files),
-        "valid_samples": len(records),
-        "invalid_samples": len(invalid_logs),
-        "invalid_logs": invalid_logs,
-        "accuracy_pct": round(acc, 2),
-        "per_class": {
-            cls: {
-                "precision": round(float(prec[i]), 4),
-                "recall": round(float(rec[i]), 4),
-                "f1_score": round(float(f1[i]), 4),
-                "support": int(supp[i]),
-            }
-            for i, cls in enumerate(CLASSES)
-        },
-        "macro_f1": round(float(np.mean(f1)), 4),
-        "confusion_matrix_labels": CLASSES,
-        "confusion_matrix": cm.tolist(),
-        "rotor_freq_mae_hz": round(mae_hz, 3),
-        "rotor_freq_rmse_hz": round(rmse_hz, 3),
-        "avg_processing_time_ms": round(avg_ms, 3),
+    return {
+        "score": "micro_doppler_bandwidth_hz", "positive_class": "uav",
+        "auc": roc["auc"], "n_pos": roc["n_pos"], "n_neg": roc["n_neg"],
+        "T0_hz": T0,
+        "T0_tpr": None if t0_point is None else t0_point[1],
+        "T0_fpr": None if t0_point is None else t0_point[0],
+        "acc_100pct_T0_range_hz": None if gap is None else list(gap),
     }
-    return {"metrics": metrics, "records": records, "demo_diags": demo_diags}
 
 
-def plot_stft_comparison(demo_diags: Dict[str, Dict[str, Any]], out_path: str) -> None:
-    fig, axes = plt.subplots(2, 2, figsize=(13, 8))
-    for row_idx, cls in enumerate(CLASSES):
-        item = demo_diags.get(cls)
-        if item is None:
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--pred-dir", default=str(REPO_ROOT / "artifacts" / "predictions"))
+    ap.add_argument("--gt-dir", default=str(REPO_ROOT / "data" / "tests"))
+    ap.add_argument("--data-dir", default=str(REPO_ROOT / "data" / "baseline"))
+    ap.add_argument("--out-dir", default=str(REPO_ROOT / "artifacts" / "evaluation"))
+    a = ap.parse_args(argv)
+    out = Path(a.out_dir); out.mkdir(parents=True, exist_ok=True)
+
+    rows, log, mae_err, times, snrs = [], [], [], [], []
+    roc_bw, roc_pos, roc_snr, T0s = [], [], [], []      # cho ROC: B + nhãn thật (chỉ uav/bird)
+    for gt_path in sorted(Path(a.gt_dir).glob("STR_*_gt.json")):
+        sid = gt_path.name[:-len("_gt.json")]
+        sig_path = Path(a.data_dir) / f"{sid}.csv"            # file tín hiệu (json cùng tên: tùy chọn)
+        pred_path = Path(a.pred_dir) / f"{sid}.json"
+        try:
+            meta, _ = load_sample(sig_path, gt_path)
+            if not pred_path.exists():
+                raise BaselineError("mismatch_id", f"không có dự đoán cho {sid}")
+            pred = load_json(pred_path)
+            if pred.get("sample_id") != sid:
+                raise BaselineError("mismatch_id", f"sample_id dự đoán {pred.get('sample_id')} != {sid}")
+            if pred.get("predicted_class") not in CLASSES:
+                raise BaselineError("out_of_range_parameter", f"predicted_class={pred.get('predicted_class')}")
+        except (BaselineError, FileNotFoundError) as e:
+            code = getattr(e, "code", "missing_file")
+            log.append(f"{sid}\t{code}\t{e}")
             continue
-        diag = item["diag"]
-        res = item["result"]
-        gt = item["gt"]
+        gt = load_json(gt_path)
+        rows.append((f"{sid}.csv", gt["class"], pred["predicted_class"]))
+        snr = gt.get("snr_db", meta.get("snr_db"))         # SNR nằm trong nhãn thật (hoặc .json nếu có)
+        snrs.append(np.nan if snr is None else snr)
+        times.append(pred.get("processing_time_ms", np.nan))
+        if gt["class"] in ("uav", "bird") and pred.get("micro_doppler_bandwidth_hz") is not None:
+            roc_bw.append(float(pred["micro_doppler_bandwidth_hz"])); roc_pos.append(gt["class"] == "uav")
+            roc_snr.append(np.nan if snr is None else snr)
+            if pred.get("threshold_T0_hz") is not None:
+                T0s.append(float(pred["threshold_T0_hz"]))
+        if gt["class"] == "uav" and gt.get("rotor_freq") is not None \
+                and pred.get("estimated_rotor_freq_hz") is not None:
+            mae_err.append(pred["estimated_rotor_freq_hz"] - gt["rotor_freq"])
 
-        # Col 0: STFT Spectrogram
-        ax_sp = axes[row_idx, 0]
-        freqs = diag["freqs_stft"]
-        times = diag["times_stft"]
-        sxx_db = diag["sxx_db"]
-        vmax = float(np.max(sxx_db))
-        im = ax_sp.pcolormesh(
-            times, freqs / 1e3, sxx_db,
-            shading="auto", cmap="turbo", vmin=vmax - 40.0, vmax=vmax,
-        )
-        plt.colorbar(im, ax=ax_sp, label="dB")
-        ax_sp.axhline(diag["f_min_active_hz"] / 1e3, color="white", linestyle="--", linewidth=1.1)
-        ax_sp.axhline(diag["f_max_active_hz"] / 1e3, color="white", linestyle="--", linewidth=1.1, label="Active BW bounds")
-        ax_sp.set_ylabel("Doppler (kHz)")
-        if row_idx == 1:
-            ax_sp.set_xlabel("Time (s)")
-        ax_sp.set_title(f"{cls.upper()} ({res['sample_id']}) — STFT Spectrogram", fontweight="bold")
-        ax_sp.legend(fontsize=8, loc="upper right")
+    with open(out / "results.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["filename", "label_goc", "label_du_doan"])
+        w.writerows(rows)
+    (out / "evaluator.log").write_text("\n".join(log) + ("\n" if log else ""), encoding="utf-8")
+    if not rows:
+        print("Không có mẫu hợp lệ."); return 1
 
-        # Col 1: Time-averaged power spectrum & Bandwidth vs T0
-        ax_bw = axes[row_idx, 1]
-        p_avg_db = diag["p_avg_db"]
-        thr_db = diag["threshold_db"]
-        ax_bw.plot(freqs / 1e3, p_avg_db, color="#1f77b4", linewidth=1.2, label="Time-avg STFT power")
-        ax_bw.axhline(thr_db, color="red", linestyle="--", linewidth=1.2, label="Gaussian noise gate")
-        ax_bw.axvspan(
-            diag["f_min_active_hz"] / 1e3,
-            diag["f_max_active_hz"] / 1e3,
-            color="orange", alpha=0.22,
-            label=f"BW = {diag['bandwidth_hz']:.0f} Hz (T0={diag['threshold_T0_hz']:.0f} Hz)",
-        )
-        ax_bw.set_ylabel("Power (dB)")
-        if row_idx == 1:
-            ax_bw.set_xlabel("Doppler Frequency (kHz)")
-        gt_txt = f"f_rot={gt['rotor_freq']:.0f} Hz" if cls == "uav" else f"f_flap={gt['flapping_freq']:.1f} Hz"
-        ax_bw.set_title(
-            f"Pred: {res['predicted_class'].upper()} ({gt_txt}) | BW={diag['bandwidth_hz']:.0f} Hz",
-            fontweight="bold",
-        )
-        ax_bw.grid(True, alpha=0.3)
-        ax_bw.legend(fontsize=8, loc="upper right")
+    yt, yp = [r[1] for r in rows], [r[2] for r in rows]
+    cm = confusion(yt, yp)
+    per_class = {}
+    for i, c in enumerate(CLASSES):
+        p, r, f1 = prf(cm, i)
+        per_class[c] = {"precision": p, "recall": r, "f1": f1, "support": int(cm[i].sum())}
+    err = np.array(mae_err)
+    metrics = {
+        "n_valid": len(rows), "n_rejected": len(log),
+        "accuracy_pct": 100.0 * np.trace(cm) / cm.sum(),
+        "per_class": per_class,
+        "confusion_matrix": {"labels": list(CLASSES), "rows_true_cols_pred": cm.tolist()},
+        "rotor_freq_MAE_hz": float(np.mean(np.abs(err))) if err.size else None,
+        "rotor_freq_RMSE_hz": float(np.sqrt(np.mean(err ** 2))) if err.size else None,
+        "rotor_freq_n": int(err.size),
+        "time_avg_ms": float(np.nanmean(times)),
+        "roc": None,
+    }
+    roc = None
+    if roc_bw and any(roc_pos) and not all(roc_pos):
+        roc = roc_sweep(roc_bw, roc_pos)
+        T0 = float(np.median(T0s)) if T0s else None
+        metrics["roc"] = roc_outputs(roc, roc_bw, roc_pos, roc_snr, T0, out)
+    else:
+        for name in ("roc_curve.csv", "roc_auc.png"):          # không đủ dữ liệu → xóa kết quả cũ
+            (out / name).unlink(missing_ok=True)
+    save_json(metrics, out / "metrics.json")
 
-    fig.suptitle("CW Doppler STFT Micro-Doppler & Bandwidth Extraction (fc=5.8 GHz, fs=10 kHz)", fontsize=13, fontweight="bold")
-    plt.tight_layout()
-    plt.savefig(out_path, dpi=130, bbox_inches="tight")
-    plt.close(fig)
+    # --- Hình: confusion matrix -------------------------------------------
+    fig, ax = plt.subplots(figsize=(4.6, 4))
+    ax.imshow(cm, cmap="Blues")
+    for i in range(3):
+        for j in range(3):
+            ax.text(j, i, cm[i, j], ha="center", va="center",
+                    color="white" if cm[i, j] > cm.max() / 2 else "black", fontsize=13)
+    ax.set_xticks(range(3), CLASSES); ax.set_yticks(range(3), CLASSES)
+    ax.set(xlabel="Dự đoán", ylabel="Thực tế", title=f"Confusion matrix — Acc {metrics['accuracy_pct']:.1f} %")
+    fig.tight_layout(); fig.savefig(out / "confusion_matrix.png", dpi=150); plt.close(fig)
 
+    # --- Hình: accuracy theo SNR ---------------------------------------------
+    s = np.array(snrs, dtype=float); ok = np.array([a_ == b_ for a_, b_ in zip(yt, yp)])
+    cls = np.array(yt)
+    has_snr = np.isfinite(s).any()
+    edges = (np.arange(5 * np.floor(np.nanmin(s) / 5), 5 * np.floor(np.nanmax(s) / 5) + 10, 5)
+             if has_snr else np.array([]))                      # bước 5 dB, phủ hết SNR có trong dữ liệu
+    fig, ax = plt.subplots(figsize=(6, 3.8))
+    if not has_snr:
+        ax.text(0.5, 0.5, "Không có SNR (nhãn thật không ghi snr_db)", ha="center", va="center",
+                transform=ax.transAxes)
+    for c, col in (("uav", "tab:red"), ("bird", "tab:green"), (None, "k")):
+        acc, ctr = [], []
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            m = (s >= lo) & (s < hi) & ((cls == c) if c else True)
+            if m.any():
+                acc.append(100 * ok[m].mean()); ctr.append((lo + hi) / 2)
+        if ctr:
+            ax.plot(ctr, acc, "o-", color=col, label=c or "tổng")
+    ax.set(xlabel="SNR [dB]", ylabel="Accuracy / Recall [%]", ylim=(0, 105),
+           title="Độ chính xác theo SNR (tập đánh giá)")
+    ax.grid(alpha=.3)
+    if has_snr:
+        ax.legend()
+    fig.tight_layout(); fig.savefig(out / "accuracy_vs_snr.png", dpi=150); plt.close(fig)
 
-def plot_bandwidth_vs_threshold(df_all: pd.DataFrame, t0_hz: float, out_path: str) -> None:
-    fig, ax = plt.subplots(figsize=(9, 4.8))
-    for cls, color, marker in [("bird", "#2ca02c", "o"), ("uav", "#1f77b4", "^")]:
-        sub = df_all[df_all["label_goc"] == cls]
-        ax.scatter(
-            sub["snr_db"], sub["bandwidth_hz"],
-            c=color, marker=marker, s=65, alpha=0.85, edgecolors="k", linewidth=0.5,
-            label=f"{cls.upper()} (n={len(sub)})",
-        )
-    ax.axhline(t0_hz, color="#d62728", linestyle="--", linewidth=2.0, label=f"Threshold T0 = {t0_hz:.1f} Hz")
-    ax.set_xlabel("SNR (dB)")
-    ax.set_ylabel("Measured Micro-Doppler Bandwidth (Hz)")
-    ax.set_title("Micro-Doppler Bandwidth Separation Across Baseline & Advanced Samples", fontweight="bold")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-    plt.tight_layout()
-    plt.savefig(out_path, dpi=130, bbox_inches="tight")
-    plt.close(fig)
-
-
-def plot_confusion_matrices(base_res: Dict[str, Any], adv_res: Dict[str, Any], out_path: str) -> None:
-    fig, axes = plt.subplots(1, 2, figsize=(9.5, 4.0))
-    for ax, res, title in [
-        (axes[0], base_res, f"Baseline (SNR=15 dB, n=20)\nAcc = {base_res['metrics']['accuracy_pct']:.1f}%"),
-        (axes[1], adv_res, f"Advanced (SNR -5..20 dB, n=20)\nAcc = {adv_res['metrics']['accuracy_pct']:.1f}%"),
-    ]:
-        cm = np.array(res["metrics"]["confusion_matrix"])
-        ax.imshow(cm, cmap="Blues", vmin=0)
-        ax.set_xticks(range(len(CLASSES)))
-        ax.set_yticks(range(len(CLASSES)))
-        ax.set_xticklabels([c.upper() for c in CLASSES])
-        ax.set_yticklabels([c.upper() for c in CLASSES])
-        ax.set_xlabel("Predicted")
-        ax.set_ylabel("Ground Truth")
-        ax.set_title(title, fontweight="bold")
-        for i in range(len(CLASSES)):
-            for j in range(len(CLASSES)):
-                color = "white" if cm[i, j] > cm.max() * 0.5 else "black"
-                ax.text(j, i, str(cm[i, j]), ha="center", va="center", color=color, fontsize=13, fontweight="bold")
-    fig.suptitle("2-Class Pure-DSP Confusion Matrices (UAV vs Bird)", fontsize=12, fontweight="bold")
-    plt.tight_layout()
-    plt.savefig(out_path, dpi=130, bbox_inches="tight")
-    plt.close(fig)
-
-
-def plot_snr_performance(df_adv: pd.DataFrame, out_path: str) -> None:
-    df_adv = df_adv.copy()
-    df_adv["snr_bin"] = df_adv["snr_db"].round(1)
-    snr_vals = sorted(df_adv["snr_bin"].unique())
-    accs = [100.0 * df_adv[df_adv["snr_bin"] == s]["correct"].mean() for s in snr_vals]
-
-    fig, ax = plt.subplots(figsize=(7.5, 4.2))
-    ax.plot(snr_vals, accs, marker="o", linewidth=2.2, color="#1f77b4")
-    for x, y in zip(snr_vals, accs):
-        ax.annotate(f"{y:.0f}%", (x, y), textcoords="offset points", xytext=(0, 7), ha="center", fontsize=8)
-    ax.set_ylim(0, 112)
-    ax.set_xlabel("SNR (dB)")
-    ax.set_ylabel("Classification Accuracy (%)")
-    ax.set_title("Advanced Split Accuracy Across SNR [-5, 20] dB", fontweight="bold")
-    ax.grid(True, alpha=0.35)
-    plt.tight_layout()
-    plt.savefig(out_path, dpi=130, bbox_inches="tight")
-    plt.close(fig)
-
-
-def print_metrics(m: Dict[str, Any]) -> None:
-    print(f"\n--- {m['split'].upper()} EVALUATION ---")
-    print(f"  Valid samples   : {m['valid_samples']} / {m['total_files']} (invalid={m['invalid_samples']})")
-    print(f"  Accuracy (2-cls): {m['accuracy_pct']:.2f}%  |  Macro F1: {m['macro_f1']:.4f}")
-    print(f"  UAV Rotor Freq  : MAE = {m['rotor_freq_mae_hz']:.3f} Hz  |  RMSE = {m['rotor_freq_rmse_hz']:.3f} Hz")
-    print(f"  Avg Proc Time   : {m['avg_processing_time_ms']:.2f} ms / sample")
-    for cls in CLASSES:
-        pc = m["per_class"][cls]
-        print(f"    {cls:6s}: P={pc['precision']:.4f}  R={pc['recall']:.4f}  F1={pc['f1_score']:.4f}  (n={pc['support']})")
-    print(f"  Confusion Matrix (rows=GT, cols=Pred, {CLASSES}): {m['confusion_matrix']}")
-
-
-def main() -> None:
-    cfg_path = os.path.join(REPO_ROOT, "configs", "stft_hanning_128.json")
-    with open(cfg_path, "r", encoding="utf-8") as f:
-        config = json.load(f)
-
-    tests_dir = os.path.join(REPO_ROOT, "data", "tests")
-    art_dir = os.path.join(REPO_ROOT, "artifacts")
-    os.makedirs(art_dir, exist_ok=True)
-
-    print("=" * 64)
-    print("  C-UAS CW Doppler Pure-DSP Evaluator (2-Class: uav / bird)")
-    print("=" * 64)
-
-    base_res = evaluate_split(
-        "baseline",
-        os.path.join(REPO_ROOT, "data", "baseline"),
-        tests_dir,
-        config,
-        os.path.join(art_dir, "predictions", "baseline"),
-    )
-    adv_res = evaluate_split(
-        "advanced",
-        os.path.join(REPO_ROOT, "data", "advanced"),
-        tests_dir,
-        config,
-        os.path.join(art_dir, "predictions", "advanced"),
-    )
-
-    print_metrics(base_res["metrics"])
-    print_metrics(adv_res["metrics"])
-
-    # 1. Save summary JSON
-    summary_path = os.path.join(art_dir, "evaluation_summary.json")
-    with open(summary_path, "w", encoding="utf-8") as f:
-        json.dump({"baseline": base_res["metrics"], "advanced": adv_res["metrics"]}, f, indent=2)
-
-    # 2. Save detailed CSV & required 3-column CSV (Agreement.xlsx row 26)
-    df_all = pd.DataFrame(base_res["records"] + adv_res["records"])
-    detailed_csv = os.path.join(art_dir, "evaluation_detailed.csv")
-    df_all.to_csv(detailed_csv, index=False)
-
-    csv_3col = os.path.join(art_dir, "predictions_3col.csv")
-    df_all[["Filename", "label_goc", "label_du_doan"]].to_csv(csv_3col, index=False)
-
-    # 3. Plots
-    t0_hz = float(config["algorithm"]["bandwidth_threshold_T0_hz"])
-    plot_stft_comparison(base_res["demo_diags"], os.path.join(art_dir, "cw_stft_uav_vs_bird.png"))
-    plot_bandwidth_vs_threshold(df_all, t0_hz, os.path.join(art_dir, "cw_bandwidth_eval_vs_T0.png"))
-    plot_confusion_matrices(base_res, adv_res, os.path.join(art_dir, "cw_confusion_matrix.png"))
-    plot_snr_performance(df_all[df_all["split"] == "advanced"], os.path.join(art_dir, "cw_snr_accuracy.png"))
-
-    print("\nSaved artifacts:")
-    print(f"  - {csv_3col} (3-column CSV per Agreement.xlsx)")
-    print(f"  - {detailed_csv}")
-    print(f"  - {summary_path}")
+    print(f"Accuracy = {metrics['accuracy_pct']:.1f} %  ({len(rows)} mẫu hợp lệ, {len(log)} bị loại)")
+    for c in ("uav", "bird"):
+        pc = per_class[c]
+        fmt = lambda v: "n/a" if v is None else f"{v:.3f}"
+        print(f"  {c:5s} P={fmt(pc['precision'])} R={fmt(pc['recall'])} F1={fmt(pc['f1'])}")
+    print(f"  rotor_freq MAE={metrics['rotor_freq_MAE_hz']} Hz RMSE={metrics['rotor_freq_RMSE_hz']} Hz "
+          f"(n={err.size})   Time_avg={metrics['time_avg_ms']:.1f} ms")
+    print("  CM (hàng=thật, cột=dự đoán, thứ tự uav/bird/clutter):\n", cm)
+    if roc is None:
+        print("  ROC–AUC: bỏ qua (cần file dự đoán có micro_doppler_bandwidth_hz và có cả uav lẫn bird)")
+    else:
+        r = metrics["roc"]
+        rng = r["acc_100pct_T0_range_hz"]
+        print(f"  ROC–AUC = {r['auc']:.3f}  ({r['n_pos']} uav, {r['n_neg']} bird; điểm số = B)"
+              + ("" if rng is None else f";  mọi T0 trong ({rng[0]:.0f}, {rng[1]:.0f}) Hz đều cho Acc 100 %"))
+        print("  T0 [Hz]   TPR    FPR    Acc     (đủ bảng: roc_curve.csv)")
+        for i in range(roc["threshold"].size):
+            print(f"  {roc['threshold'][i]:7.1f}  {roc['tpr'][i]:.2f}   {roc['fpr'][i]:.2f}   {roc['acc'][i]:5.1f} %")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

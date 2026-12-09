@@ -1,100 +1,84 @@
 """
-run_detection.py
-================
-Standard CLI entry point strictly following Agreement.xlsx:
+run_detection.py — CLI chuẩn Baseline v1.0 (sheet Interface_Va_CLI).
 
-  python src/algorithm/run_detection.py \
-      --input <input_json> \
-      --config <config_json> \
-      --output <output_json>
+    python src/algorithm/run_detection.py --input <file.csv | file.json> --config <config_json> --output <output_json>
 
-Exit codes:
-  0 : Success
-  1 : Missing file, invalid JSON, or invalid tensor
+  --input  : ĐƯA THẲNG FILE CSV tín hiệu (3 cột t_s, I, Q), vd data/baseline/STR_20261208_001.csv
+             hoặc file CSV của nhóm khác. sample_id = tên file, fs = đo từ cột t_s; nếu cạnh file CSV
+             có file .json cùng tên thì dùng thêm để kiểm tra (fs, SNR, STFT).
+             Vẫn nhận metadata .json như lệnh gốc của Baseline (--input <input_json>).
+  --config : cấu hình thuật toán (configs/stft_hanning_128.json)
+  --output : JSON kết quả (lưu trong artifacts/)
+
+Exit code: 0 = thành công; 2 = thiếu tệp; 3 = sai định dạng / tham số (mã lỗi Baseline in ra stderr).
 """
-
 from __future__ import annotations
 
 import argparse
-import json
-import os
 import sys
+import time
+from pathlib import Path
 
-import numpy as np
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common.cuas_common import (DATA_FS_HZ, BaselineError, check_stft_params, load_json,  # noqa: E402
+                                load_sample, save_json)
+from algorithm.cuas_detector import detect  # noqa: E402
 
-REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-if REPO_ROOT not in sys.path:
-    sys.path.insert(0, REPO_ROOT)
-
-from src.algorithm.micro_doppler_bw import detect_uav_or_bird
-
-
-def resolve_tensor_path(tensor_file: str, input_json_path: str) -> str:
-    if os.path.isabs(tensor_file) and os.path.exists(tensor_file):
-        return tensor_file
-    candidates = [
-        os.path.join(REPO_ROOT, tensor_file),
-        os.path.abspath(tensor_file),
-        os.path.join(os.path.dirname(os.path.abspath(input_json_path)), os.path.basename(tensor_file)),
-    ]
-    for path in candidates:
-        if os.path.exists(path):
-            return path
-    raise FileNotFoundError(f"Tensor file not found: {tensor_file}")
+EXIT_OK, EXIT_MISSING, EXIT_FORMAT = 0, 2, 3
 
 
-def run_single(input_json: str, config_json: str, output_json: str, verbose: bool = False) -> dict:
-    if not os.path.exists(input_json):
-        raise FileNotFoundError(f"Input metadata JSON not found: {input_json}")
-    if not os.path.exists(config_json):
-        raise FileNotFoundError(f"Config JSON not found: {config_json}")
-
-    with open(input_json, "r", encoding="utf-8") as f:
-        meta = json.load(f)
-    with open(config_json, "r", encoding="utf-8") as f:
-        config = json.load(f)
-
-    sample_id = str(meta["sample_id"])
-    fs = float(meta["fs"])
-    tensor_path = resolve_tensor_path(str(meta["tensor_file"]), input_json)
-
-    iq_tensor = np.load(tensor_path)
-    if np.isnan(iq_tensor).any() or np.isinf(iq_tensor).any():
-        raise ValueError(f"corrupted_data_nan: Tensor contains NaN/Inf ({tensor_path})")
-
-    result, diag = detect_uav_or_bird(iq_tensor=iq_tensor, fs=fs, config=config, sample_id=sample_id)
-
-    out_dir = os.path.dirname(os.path.abspath(output_json))
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-    with open(output_json, "w", encoding="utf-8") as f:
-        json.dump(result, f, indent=2)
-
-    if verbose:
-        print(
-            f"[{sample_id}] pred={result['predicted_class']:4s} | "
-            f"BW={diag['bandwidth_hz']:6.1f} Hz (T0={diag['threshold_T0_hz']:.1f} Hz) | "
-            f"f_body={result['estimated_doppler_shift_hz']:6.1f} Hz | "
-            f"f_rot={result['estimated_rotor_freq_hz']:5.1f} Hz | "
-            f"conf={result['confidence_score']:.3f} ({result['processing_time_ms']:.1f} ms)"
-        )
-    return result
+def run_one(input_path, cfg, out_path=None):
+    """Đọc + kiểm tra mẫu (.csv hoặc .json), chạy detect, trả về dict theo chuẩn đầu ra JSON."""
+    meta, x = load_sample(input_path)
+    fs_T0 = float(cfg["detector"].get("T0_fs_hz") or DATA_FS_HZ)      # fs của tập train lúc dò T0
+    if abs(float(meta["fs"]) - fs_T0) > 0.01 * fs_T0:
+        print(f"[cảnh báo] {meta['sample_id']}: fs = {float(meta['fs']):.0f} Hz khác {fs_T0:.0f} Hz lúc dò T0 "
+              "→ độ rộng bin và sàn nhiễu đổi theo fs, ngưỡng T0 có thể không còn đúng", file=sys.stderr)
+    t0 = time.perf_counter()
+    r = detect(x, float(meta["fs"]), cfg)
+    dt_ms = (time.perf_counter() - t0) * 1e3
+    if r["predicted_class"] is None:
+        raise BaselineError("out_of_range_parameter",
+                            "detector.T0_hz = null — chạy src/algorithm/calibrate_threshold.py trước")
+    out = {
+        "sample_id": meta["sample_id"],
+        "predicted_class": r["predicted_class"],
+        "confidence_score": round(r["confidence_score"], 4),
+        "estimated_doppler_shift_hz": round(r["f_body_hz"], 2),
+        "estimated_rotor_freq_hz": None if r["rotor_freq_hz"] is None else round(r["rotor_freq_hz"], 2),
+        "processing_time_ms": round(dt_ms, 2),
+        # trường phụ (ngoài chuẩn, phục vụ phân tích)
+        "micro_doppler_bandwidth_hz": round(r["bandwidth_hz"], 1),
+        "threshold_T0_hz": cfg["detector"]["T0_hz"],
+    }
+    if out_path:
+        save_json(out, out_path)
+    return out
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="C-UAS CW Doppler Bandwidth CLI (Agreement.xlsx)")
-    parser.add_argument("--input", required=True, help="Path to sample metadata JSON")
-    parser.add_argument("--config", required=True, help="Path to algorithm config JSON")
-    parser.add_argument("--output", required=True, help="Path to output prediction JSON")
-    parser.add_argument("--verbose", action="store_true", help="Print diagnostic line")
-    args = parser.parse_args()
-
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="C-UAS micro-Doppler detector (Baseline v1.0)")
+    ap.add_argument("--input", required=True)
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--output", required=True)
+    a = ap.parse_args(argv)
     try:
-        run_single(args.input, args.config, args.output, verbose=args.verbose)
-        return 0
-    except Exception as exc:
-        print(f"[ERROR] run_detection failed: {exc}", file=sys.stderr)
-        return 1
+        cfg = load_json(a.config)
+        check_stft_params(cfg["stft"])
+        out = run_one(a.input, cfg, a.output)
+    except FileNotFoundError as e:
+        print(f"[missing_file] {e}", file=sys.stderr)
+        return EXIT_MISSING
+    except BaselineError as e:
+        print(str(e), file=sys.stderr)
+        return EXIT_FORMAT
+    except (KeyError, ValueError) as e:
+        print(f"[invalid_format] {e}", file=sys.stderr)
+        return EXIT_FORMAT
+    print(f"{out['sample_id']}: {out['predicted_class']} (conf={out['confidence_score']}, "
+          f"B={out['micro_doppler_bandwidth_hz']} Hz, f_D={out['estimated_doppler_shift_hz']} Hz, "
+          f"f_rot={out['estimated_rotor_freq_hz']} Hz, {out['processing_time_ms']} ms)")
+    return EXIT_OK
 
 
 if __name__ == "__main__":

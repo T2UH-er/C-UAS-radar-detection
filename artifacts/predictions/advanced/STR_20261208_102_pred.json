@@ -1,8 +1,0 @@
-{
-  "sample_id": "STR_20261208_102",
-  "predicted_class": "uav",
-  "confidence_score": 0.9714,
-  "estimated_doppler_shift_hz": 168.22,
-  "estimated_rotor_freq_hz": 123.0,
-  "processing_time_ms": 23.149
-}

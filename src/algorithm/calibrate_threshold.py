@@ -1,184 +1,105 @@
 """
-calibrate_threshold.py
-======================
-Calibrate the optimal Micro-Doppler Bandwidth threshold T0 (Hz) for separating
-Bird (B_mD < T0) vs UAV (B_mD >= T0) without any AI/ML training.
+calibrate_threshold.py — Tìm ngưỡng T0 cho bandwidth micro-Doppler (bước cuối sheet Tong_Quan).
 
-Per the parameter table:
-  - Simulates an independent calibration batch (default 50 uav + 50 bird)
-    across the full SNR range [-5, 20] dB and kinematic distributions.
-  - Sweeps candidate thresholds T across the empirical bandwidth range to find
-    the threshold T0 that maximizes classification accuracy and margin between
-    max(Bird) / min(UAV) distributions.
-  - Updates `algorithm.bandwidth_threshold_T0_hz` in `configs/stft_hanning_128.json`.
-  - Saves calibration distribution plot to `artifacts/calibration_T0_distribution.png`.
+    python src/algorithm/calibrate_threshold.py --train-dir data/train --config configs/stft_hanning_128.json
 
-Run from repo root:
-  python src/algorithm/calibrate_threshold.py
+Cách làm: chạy pipeline (chưa có T0) trên tập TRAIN (seed khác tập đánh giá), lấy B của
+từng mẫu. B luôn là bội của Δf = fs/nfft (= 39.06 Hz ở fs = 10 kHz), nên quét T0 tại các điểm (k+½)·Δf
+(giữa 2 mức B liên tiếp), chọn T0 cho accuracy lớn nhất (nếu hòa → chọn T0 xa mẫu gần nhất, tức margin lớn nhất).
+Ghi T0 (và fs của tập train, T0_fs_hz) vào config và vẽ histogram.
+T0 phụ thuộc fs (độ rộng bin, sàn nhiễu) → đổi fs thì phải chạy lại script này.
+Tập đánh giá data/baseline KHÔNG được dùng ở đây (tránh rò rỉ nhãn).
 """
-
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
+from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-if REPO_ROOT not in sys.path:
-    sys.path.insert(0, REPO_ROOT)
-
-from src.algorithm.micro_doppler_bw import (
-    compute_stft_spectrogram,
-    estimate_micro_doppler_bandwidth,
-)
-from src.data_generator.cw_simulator import (
-    load_config,
-    simulate_bird_iq,
-    simulate_uav_iq,
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common.cuas_common import REPO_ROOT, list_signal_csvs, load_json, load_sample, save_json  # noqa: E402
+from algorithm.cuas_detector import detect  # noqa: E402
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Calibrate Micro-Doppler Bandwidth threshold T0")
-    parser.add_argument(
-        "--config",
-        default=os.path.join(REPO_ROOT, "configs", "stft_hanning_128.json"),
-        help="Path to configuration JSON",
-    )
-    parser.add_argument(
-        "--n-per-class",
-        type=int,
-        default=None,
-        help="Calibration samples per class (defaults to config dataset_sizes.calibration_per_class)",
-    )
-    args = parser.parse_args()
+def best_threshold(bw, y_uav, df=None):
+    """Quét T0. B bị lượng tử theo bước bin Δf = fs/nfft, nên ứng viên T0 đặt ở (k+½)·Δf
+    để không mẫu nào rơi đúng vào ngưỡng. Hòa accuracy → chọn T0 có margin lớn nhất."""
+    if df is None:
+        b = np.unique(bw)
+        cands = np.concatenate([[b[0] - 1.0], (b[:-1] + b[1:]) / 2, [b[-1] + 1.0]])
+    else:
+        cands = (np.arange(-1, int(np.ceil(bw.max() / df)) + 1) + 0.5) * df
+    best = None
+    for T in cands:
+        acc = np.mean((bw > T) == y_uav)
+        margin = np.min(np.abs(bw - T))
+        if best is None or (acc, margin) > best[0]:
+            best = ((acc, margin), T)
+    return float(best[1]), float(best[0][0])
 
-    cfg = load_config(args.config)
-    rng = np.random.default_rng()  # No fixed seed per user preference
 
-    n_per_class = (
-        args.n_per_class
-        if args.n_per_class is not None
-        else int(cfg["dataset_sizes"].get("calibration_per_class", 50))
-    )
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--train-dir", default=str(REPO_ROOT / "data" / "train"))
+    ap.add_argument("--config", default=str(REPO_ROOT / "configs" / "stft_hanning_128.json"))
+    ap.add_argument("--fig", default=str(REPO_ROOT / "artifacts" / "figures" / "fig_T0_calibration.png"))
+    a = ap.parse_args(argv)
+    cfg = load_json(a.config)
+    cfg_cal = json.loads(json.dumps(cfg))
+    cfg_cal["detector"]["T0_hz"] = None
 
-    fs = float(cfg["radar"]["fs_hz"])
-    stft_params = cfg["stft_params"]
-    k_sigma = float(cfg["algorithm"].get("noise_sigma_multiplier", 4.0))
-    peak_dr_db = float(cfg["algorithm"].get("peak_dynamic_range_db", 25.0))
-    snr_lo, snr_hi = cfg["environment"]["advanced_snr_range_db"]
-    uav_cfg = cfg["target_models"]["uav"]
-    bird_cfg = cfg["target_models"]["bird"]
+    bws, ys, snrs, fss = [], [], [], []
+    df = None
+    for m in list_signal_csvs(a.train_dir):
+        gt_path = Path(a.train_dir) / f"{m.stem}_gt.json"
+        meta, x = load_sample(m, gt_path)
+        gt = load_json(gt_path)
+        df = meta["fs"] / cfg["stft"]["nfft"]          # bước bin Doppler (39.06 Hz ở fs = 10 kHz)
+        fss.append(float(meta["fs"]))
+        r = detect(x, meta["fs"], cfg_cal)
+        bws.append(r["bandwidth_hz"]); ys.append(gt["class"] == "uav")
+        snr = gt.get("snr_db", meta.get("snr_db"))
+        snrs.append(np.nan if snr is None else snr)
+    if not bws:
+        print(f"[lỗi] không có mẫu .csv nào trong {a.train_dir} → chạy generate_baseline.py --split train trước",
+              file=sys.stderr)
+        return 1
+    bw, y = np.array(bws), np.array(ys)
+    if max(fss) - min(fss) > 0.01 * max(fss):
+        print(f"[lỗi] tập train có nhiều fs khác nhau ({min(fss):.0f}–{max(fss):.0f} Hz) → không dò chung 1 T0",
+              file=sys.stderr)
+        return 1
+    T0, acc = best_threshold(bw, y, df)
+    cfg["detector"]["T0_hz"] = round(T0, 1)
+    cfg["detector"]["T0_fs_hz"] = round(float(np.median(fss)), 1)
+    save_json(cfg, a.config)
+    print(f"N_train={len(bw)}  bird B: [{bw[~y].min():.0f}, {bw[~y].max():.0f}] Hz   "
+          f"uav B: [{bw[y].min():.0f}, {bw[y].max():.0f}] Hz")
+    print(f"T0 = {T0:.1f} Hz  (train accuracy {100*acc:.1f} %, fs = {np.median(fss):.0f} Hz)  → đã ghi vào {a.config}")
 
-    print("=" * 64)
-    print(f"  Calibrating Micro-Doppler Bandwidth Threshold T0 ({n_per_class}/class)")
-    print("=" * 64)
-
-    uav_bws = []
-    bird_bws = []
-    snr_grid = np.linspace(float(snr_lo), float(snr_hi), n_per_class)
-
-    for k in range(n_per_class):
-        snr_db = float(snr_grid[k])
-
-        # --- Simulate calibration UAV ---
-        iq_uav, _ = simulate_uav_iq(
-            config=cfg,
-            speed_mps=float(rng.uniform(*uav_cfg["speed_mps_range"])),
-            aspect_angle_deg=float(rng.uniform(*uav_cfg["aspect_angle_deg_range"])),
-            rotor_freq_hz=float(rng.uniform(*uav_cfg["rotor_freq_hz_range"])),
-            snr_db=snr_db,
-            rng=rng,
-        )
-        freqs, _, sxx_uav = compute_stft_spectrogram(iq_uav, fs=fs, stft_params=stft_params)
-        bw_uav, _ = estimate_micro_doppler_bandwidth(freqs, sxx_uav, stft_params, k_sigma, peak_dr_db)
-        uav_bws.append(bw_uav)
-
-        # --- Simulate calibration Bird ---
-        pts_lo, pts_hi = bird_cfg["points_per_wing_range"]
-        iq_bird, _ = simulate_bird_iq(
-            config=cfg,
-            speed_mps=float(rng.uniform(*bird_cfg["speed_mps_range"])),
-            aspect_angle_deg=float(rng.uniform(*bird_cfg["aspect_angle_deg_range"])),
-            flapping_freq_hz=float(bird_cfg["flapping_freq_hz"]),
-            flap_angle_deg=float(rng.uniform(*bird_cfg["flap_angle_deg_range"])),
-            points_per_wing=int(rng.integers(int(pts_lo), int(pts_hi) + 1)),
-            snr_db=snr_db,
-            rng=rng,
-        )
-        freqs, _, sxx_bird = compute_stft_spectrogram(iq_bird, fs=fs, stft_params=stft_params)
-        bw_bird, _ = estimate_micro_doppler_bandwidth(freqs, sxx_bird, stft_params, k_sigma, peak_dr_db)
-        bird_bws.append(bw_bird)
-
-    uav_arr = np.array(uav_bws, dtype=np.float64)
-    bird_arr = np.array(bird_bws, dtype=np.float64)
-
-    print(f"  Bird BW (Hz): min={bird_arr.min():.1f}, median={np.median(bird_arr):.1f}, max={bird_arr.max():.1f}")
-    print(f"  UAV  BW (Hz): min={uav_arr.min():.1f}, median={np.median(uav_arr):.1f}, max={uav_arr.max():.1f}")
-
-    # Sweep 1D thresholds to maximize accuracy (and pick midpoint of optimal plateau for best margin)
-    all_vals = np.concatenate([bird_arr, uav_arr])
-    t_candidates = np.linspace(float(all_vals.min()), float(all_vals.max()), 500)
-    accs = []
-    for t_val in t_candidates:
-        correct_bird = np.sum(bird_arr < t_val)
-        correct_uav = np.sum(uav_arr >= t_val)
-        accs.append(100.0 * (correct_bird + correct_uav) / (2.0 * n_per_class))
-    accs_arr = np.array(accs)
-    best_acc = float(np.max(accs_arr))
-    best_t_candidates = t_candidates[accs_arr == best_acc]
-    # Midpoint of optimal plateau maximizes separation margin
-    t0_opt = float(0.5 * (best_t_candidates.min() + best_t_candidates.max()))
-    t0_opt = round(t0_opt, 2)
-
-    print(f"\n  Optimal Threshold T0 = {t0_opt:.2f} Hz  (Calibration Acc = {best_acc:.2f}%)")
-    if bird_arr.max() < uav_arr.min():
-        print(f"  Clean separation gap: [{bird_arr.max():.1f} Hz .. {uav_arr.min():.1f} Hz]")
-
-    # Update config JSON
-    cfg["algorithm"]["bandwidth_threshold_T0_hz"] = t0_opt
-    cfg["algorithm"]["calibration_accuracy_pct"] = round(best_acc, 2)
-    with open(args.config, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
-    print(f"  Updated config → {args.config}")
-
-    # Plot calibration bandwidth distributions + T0 line
-    art_dir = os.path.join(REPO_ROOT, "artifacts")
-    os.makedirs(art_dir, exist_ok=True)
-    plot_path = os.path.join(art_dir, "calibration_T0_distribution.png")
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.5))
-    bins = np.linspace(0.0, max(float(uav_arr.max()) * 1.05, 5000.0), 30)
-    ax1.hist(bird_arr, bins=bins, alpha=0.7, color="#2ca02c", label=f"Bird (n={n_per_class})")
-    ax1.hist(uav_arr, bins=bins, alpha=0.7, color="#1f77b4", label=f"UAV (n={n_per_class})")
-    ax1.axvline(t0_opt, color="#d62728", linestyle="--", linewidth=2.2, label=f"T0 = {t0_opt:.1f} Hz")
-    ax1.set_xlabel("Micro-Doppler Bandwidth (Hz)")
-    ax1.set_ylabel("Sample Count")
-    ax1.set_title("Bandwidth Distribution & Threshold T0", fontweight="bold")
-    ax1.legend()
-    ax1.grid(True, alpha=0.3)
-
-    ax2.plot(t_candidates, accs_arr, color="#9467bd", linewidth=2.0)
-    ax2.axvline(t0_opt, color="#d62728", linestyle="--", linewidth=2.0, label=f"Optimal T0 = {t0_opt:.1f} Hz ({best_acc:.1f}%)")
-    ax2.set_xlabel("Candidate Threshold T (Hz)")
-    ax2.set_ylabel("Calibration Accuracy (%)")
-    ax2.set_title("Threshold Sweep Curve", fontweight="bold")
-    ax2.set_ylim(40, 105)
-    ax2.legend()
-    ax2.grid(True, alpha=0.3)
-
-    fig.suptitle("Pure-DSP Threshold Calibration (SNR -5 to +20 dB, fc=5.8 GHz, fs=10 kHz)", fontweight="bold")
-    plt.tight_layout()
-    plt.savefig(plot_path, dpi=130, bbox_inches="tight")
-    plt.close(fig)
-    print(f"  Saved plot → {plot_path}")
+    Path(a.fig).parent.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(1, 2, figsize=(11, 4))
+    bins = np.linspace(0, max(bw.max() * 1.05, T0 * 1.2), 40)
+    ax[0].hist(bw[~y], bins, color="tab:green", alpha=.7, label="bird")
+    ax[0].hist(bw[y], bins, color="tab:red", alpha=.7, label="uav")
+    ax[0].axvline(T0, color="k", ls="--", label=f"T0 = {T0:.0f} Hz")
+    ax[0].set(xlabel="Bandwidth micro-Doppler B [Hz]", ylabel="Số mẫu", title="Phân bố B trên tập train")
+    ax[0].legend()
+    s = np.array(snrs)
+    ax[1].scatter(s[~y], bw[~y], c="tab:green", label="bird", s=18)
+    ax[1].scatter(s[y], bw[y], c="tab:red", label="uav", s=18)
+    ax[1].axhline(T0, color="k", ls="--")
+    ax[1].set(xlabel="SNR [dB]", ylabel="B [Hz]", title="B theo SNR (tập train)")
+    ax[1].legend(); ax[1].grid(alpha=.3)
+    fig.tight_layout(); fig.savefig(a.fig, dpi=150)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

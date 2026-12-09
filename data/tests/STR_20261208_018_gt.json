@@ -1,12 +1,15 @@
 {
   "sample_id": "STR_20261208_018",
-  "version": "v1.0",
-  "class": "bird",
-  "num_rotors": null,
-  "rotor_freq": null,
-  "flapping_freq": 5.0,
+  "class": "uav",
+  "num_rotors": 4,
+  "rotor_freq": 94.27077534411093,
+  "flapping_freq": null,
   "motion_state": "forward_flight",
-  "radial_velocity": 4.33,
-  "aspect_angle_deg": 30.0,
-  "snr_db": 15.0
+  "radial_velocity": -4.315,
+  "true_body_doppler_hz": -166.97,
+  "n_scatter_points": 9,
+  "snr_db": 9.43,
+  "range": 200.31,
+  "azimuth": -52.98,
+  "elevation": 5.18
 }

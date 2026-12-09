@@ -1,0 +1,85 @@
+{
+  "_comment": "Cấu hình sinh dữ liệu baseline. 'from_baseline' = giá trị lấy trực tiếp từ Baseline.xlsx v1.0 (riêng fs_hz: nhóm 3C đổi 100 kHz → 10 kHz ngày 2026-12-09, xem fs_note). 'agreed_supplement' = các tham số Baseline.xlsx v1.0 chưa ghi, được 3 nhóm chốt bổ sung ngày 2026-12-08.",
+  "baseline_version": "v1.0",
+  "from_baseline": {
+    "radar_type": "CW",
+    "fc_hz": 5800000000.0,
+    "fc_note": "Baseline ghi 2 giá trị (dòng 21 = 5.8 GHz, dòng 25 = 13 GHz). Nhóm 3C chốt 5.8 GHz ngày 2026-12-08.",
+    "fs_hz": 10000.0,
+    "fs_note": "Baseline.xlsx v1.0 dòng 4 ghi 100 kHz. Nhóm 3C đổi sang 10 kHz ngày 2026-12-09. Kiểm tra Nyquist (I/Q phức, dải ±5 kHz): Doppler lớn nhất = thân 578 Hz + mũi lá 3 778 Hz = 4 356 Hz < 5 000 Hz → không aliasing, dư 644 Hz.",
+    "noise": "gaussian",
+    "clutter_level": "none (Cluster = 0)",
+    "snr_db_range": [
+      -5.0,
+      20.0
+    ],
+    "drone": {
+      "num_rotors": 4,
+      "motion_state": "forward_flight",
+      "motion_note": "Bay thẳng đều (vận tốc không đổi)",
+      "num_scatter_points_range": [
+        5,
+        9
+      ],
+      "scatter_points_note": "Dòng 32 Baseline (5–9 điểm phản xạ) áp dụng cho cả drone: thân + 4 rotor × 2 lá × 1 điểm ở mũi lá = 9 điểm (nhóm 3C chốt 2026-12-08)."
+    },
+    "bird": {
+      "num_wings": 2,
+      "flapping_freq_hz": 5.0,
+      "flap_amplitude_deg_range": [
+        15.0,
+        45.0
+      ],
+      "num_scatter_points_range": [
+        5,
+        9
+      ],
+      "motion_state": "forward_flight"
+    }
+  },
+  "agreed_supplement": {
+    "duration_s": 1.0,
+    "n_samples_per_class_eval": 10,
+    "n_samples_per_class_train": 50,
+    "seed_eval": 2026,
+    "seed_train": 1125,
+    "range_m": [
+      100.0,
+      400.0
+    ],
+    "azimuth_deg": [
+      -60.0,
+      60.0
+    ],
+    "elevation_deg": [
+      5.0,
+      30.0
+    ],
+    "speed_mps": [
+      5.0,
+      15.0
+    ],
+    "aspect_angle_deg": [
+      0.0,
+      60.0
+    ],
+    "drone": {
+      "rotor_freq_hz": [
+        80.0,
+        130.0
+      ],
+      "n_blades_per_rotor": 2,
+      "blade_length_m": 0.12,
+      "arm_length_m": 0.16,
+      "points_per_blade": 1,
+      "blade_amp_rel_body": 0.25
+    },
+    "bird": {
+      "wing_length_m": [
+        0.25,
+        0.4
+      ],
+      "wing_point_amp_rel_body": 0.3
+    }
+  }
+}

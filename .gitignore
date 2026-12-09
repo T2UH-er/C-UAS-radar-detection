@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# MATLAB
+*.asv
+slprj/
+*.slxc
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local secrets and environment files
+.env
+*.pem
+*.key
+
+# Temporary outputs
+tmp/
+temp/
+*.tmp
+
+
+# Tập train (100 mẫu CSV ≈ 33 MB ở fs = 10 kHz, chỉ để dò T0, tái lập bằng seed 1125) — không commit.
+# Tập đánh giá 20 mẫu (data/baseline + data/tests, ≈ 6.5 MB) CÓ commit.
+data/train/

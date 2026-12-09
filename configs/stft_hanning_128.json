@@ -1,13 +1,7 @@
 {
-  "version": "v1.0",
-  "description": "C-UAS CW Doppler Radar Configuration (fc=5.8 GHz, fs=10 kHz, 2-class uav/bird, pure-DSP Bandwidth Threshold T0)",
-  "radar": {
-    "type": "Continuous Wave (CW)",
-    "fc_hz": 5800000000.0,
-    "fs_hz": 10000.0,
-    "duration_s": 1.0
-  },
-  "stft_params": {
+  "_comment": "Cấu hình thuật toán. Khối 'stft' = thông số CHỐT trong Baseline v1.0 (không đổi, tính theo số mẫu). Khối 'detector' = tham số thiết kế thuật toán của nhóm 3C (Baseline không quy định). T0_hz và T0_fs_hz (fs của tập train lúc dò T0) được ghi bởi src/algorithm/calibrate_threshold.py.",
+  "baseline_version": "v1.0",
+  "stft": {
     "window": "Hanning",
     "nperseg": 128,
     "overlap_pct": 75,
@@ -15,98 +9,18 @@
     "hop_size": 32,
     "nfft": 256
   },
-  "classes": [
-    "uav",
-    "bird"
-  ],
-  "environment": {
-    "noise_type": "Gaussian",
-    "add_clutter": false,
-    "baseline_snr_db": 15.0,
-    "advanced_snr_range_db": [
-      -5.0,
-      20.0
-    ]
-  },
-  "geometry": {
-    "range_m_range": [
-      100.0,
-      400.0
+  "detector": {
+    "body_highpass_hz": 50.0,
+    "highpass_order": 4,
+    "bw_threshold_db": 3.0,
+    "T0_hz": 2246.1,
+    "T0_fs_hz": 10000.0,
+    "confidence_scale_hz": null,
+    "rotor_search_hz": [
+      20.0,
+      600.0
     ],
-    "azimuth_deg_range": [
-      -60.0,
-      60.0
-    ],
-    "elevation_deg_range": [
-      5.0,
-      30.0
-    ]
-  },
-  "target_models": {
-    "uav": {
-      "motion_state": "forward_flight",
-      "num_rotors": 4,
-      "arm_length_m": 0.16,
-      "n_blades_per_rotor": 2,
-      "blade_length_m": 0.12,
-      "points_per_blade": 12,
-      "blade_amp_rel_body": 0.25,
-      "baseline_speed_mps": 10.0,
-      "baseline_aspect_angle_deg": 30.0,
-      "baseline_rotor_freq_hz": 120.0,
-      "speed_mps_range": [
-        5.0,
-        15.0
-      ],
-      "aspect_angle_deg_range": [
-        0.0,
-        60.0
-      ],
-      "rotor_freq_hz_range": [
-        80.0,
-        130.0
-      ]
-    },
-    "bird": {
-      "motion_state": "forward_flight",
-      "n_wings": 2,
-      "wing_length_m": 0.3,
-      "flapping_freq_hz": 5.0,
-      "flap_angle_deg_range": [
-        15.0,
-        45.0
-      ],
-      "points_per_wing_range": [
-        5,
-        9
-      ],
-      "wing_point_amp_rel_body": 0.3,
-      "baseline_speed_mps": 5.0,
-      "baseline_aspect_angle_deg": 30.0,
-      "baseline_flap_angle_deg": 30.0,
-      "speed_mps_range": [
-        5.0,
-        15.0
-      ],
-      "aspect_angle_deg_range": [
-        0.0,
-        60.0
-      ]
-    }
-  },
-  "dataset_sizes": {
-    "baseline_per_class": 10,
-    "advanced_per_class": 10,
-    "calibration_per_class": 50
-  },
-  "algorithm": {
-    "noise_sigma_multiplier": 4.0,
-    "peak_dynamic_range_db": 25.0,
-    "bandwidth_threshold_T0_hz": 1897.7,
-    "calibration_accuracy_pct": 100.0
-  },
-  "valid_ranges": {
-    "snr_db_min": -10.0,
-    "snr_db_max": 30.0
+    "rotor_line_fmin_hz": 100.0,
+    "n_blades_per_rotor": 2
   }
 }
