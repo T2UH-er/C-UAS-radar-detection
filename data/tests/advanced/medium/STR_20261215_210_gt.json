@@ -1,0 +1,19 @@
+{
+  "sample_id": "STR_20261215_210",
+  "class": "clutter",
+  "num_rotors": null,
+  "rotor_freq": null,
+  "flapping_freq": null,
+  "motion_state": "static_clutter",
+  "radial_velocity": 0.0,
+  "true_body_doppler_hz": 0.0,
+  "n_scatter_points": 0,
+  "n_body_points": 0,
+  "snr_db": 14.87,
+  "clutter_level": "medium",
+  "scr_db": -0.06,
+  "clutter_sigma_hz": 35.75,
+  "range": 0.0,
+  "azimuth": 0.0,
+  "elevation": 0.0
+}

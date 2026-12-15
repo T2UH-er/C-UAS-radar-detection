@@ -29,3 +29,8 @@ temp/
 # Tập train (100 mẫu CSV ≈ 33 MB ở fs = 10 kHz, chỉ để dò T0, tái lập bằng seed 1125) — không commit.
 # Tập đánh giá 20 mẫu (data/baseline + data/tests, ≈ 6.5 MB) CÓ commit.
 data/train/
+data/train_advanced/
+
+# Bản gộp/xuất bản sao cho Google Drive (trùng lặp với data/advanced/{low,medium,high}, ~30 MB) — tái lập bằng --level all --export-challenge
+data/advanced/all/
+artifacts/challenge_Team-3C/

@@ -233,7 +233,7 @@ def main(argv=None):
     if not has_snr:
         ax.text(0.5, 0.5, "Không có SNR (nhãn thật không ghi snr_db)", ha="center", va="center",
                 transform=ax.transAxes)
-    for c, col in (("uav", "tab:red"), ("bird", "tab:green"), (None, "k")):
+    for c, col in (("uav", "tab:red"), ("bird", "tab:green"), ("clutter", "tab:blue"), (None, "k")):
         acc, ctr = [], []
         for lo, hi in zip(edges[:-1], edges[1:]):
             m = (s >= lo) & (s < hi) & ((cls == c) if c else True)
@@ -249,10 +249,11 @@ def main(argv=None):
     fig.tight_layout(); fig.savefig(out / "accuracy_vs_snr.png", dpi=150); plt.close(fig)
 
     print(f"Accuracy = {metrics['accuracy_pct']:.1f} %  ({len(rows)} mẫu hợp lệ, {len(log)} bị loại)")
-    for c in ("uav", "bird"):
+    classes_to_print = ("uav", "bird", "clutter") if per_class["clutter"]["support"] > 0 else ("uav", "bird")
+    for c in classes_to_print:
         pc = per_class[c]
         fmt = lambda v: "n/a" if v is None else f"{v:.3f}"
-        print(f"  {c:5s} P={fmt(pc['precision'])} R={fmt(pc['recall'])} F1={fmt(pc['f1'])}")
+        print(f"  {c:7s} P={fmt(pc['precision'])} R={fmt(pc['recall'])} F1={fmt(pc['f1'])}")
     print(f"  rotor_freq MAE={metrics['rotor_freq_MAE_hz']} Hz RMSE={metrics['rotor_freq_RMSE_hz']} Hz "
           f"(n={err.size})   Time_avg={metrics['time_avg_ms']:.1f} ms")
     print("  CM (hàng=thật, cột=dự đoán, thứ tự uav/bird/clutter):\n", cm)

@@ -29,6 +29,40 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.cuas_common import baseline_stft  # noqa: E402
 
 
+def suppress_clutter(x, fs, adv_cfg):
+    """[0-Adv | Vùng sửa của Người 3 - High] Khử clutter quanh 0 Hz trước khi tìm Doppler thân.
+
+    Mặc định trong Baseline (clutter_filter_enabled = false) hàm này KHÔNG được gọi.
+    Khi bật clutter_filter_enabled = true trong configs/stft_advanced.json:
+    khung mẫu dùng lọc thông cao Butterworth cắt ở clutter_notch_hz (pha 0, 2 chiều).
+    Người 3 có thể tinh chỉnh clutter_notch_hz hoặc thay bằng MTI / lọc thích nghi tại đây.
+    """
+    fc_notch = float(adv_cfg.get("clutter_notch_hz", 120.0))
+    order = int(adv_cfg.get("clutter_notch_order", 4))
+    if fc_notch <= 0.0:
+        return x
+    sos = signal.butter(order, fc_notch, btype="highpass", fs=fs, output="sos")
+    return signal.sosfiltfilt(sos, x.real) + 1j * signal.sosfiltfilt(sos, x.imag)
+
+
+def is_clutter_only(x_clean, fs, stft_cfg, adv_cfg):
+    """[0b-Adv | Vùng sửa của Người 3 - High] Kiểm tra mẫu chỉ có clutter (không có mục tiêu).
+
+    Khung mẫu so sánh đỉnh phổ STFT trung bình sau khi lọc clutter với sàn nhiễu (median).
+    Nếu đỉnh vượt sàn nhiễu nhỏ hơn target_peak_margin_db → kết luận không có mục tiêu ('clutter').
+    Trả về (is_clutter: bool, confidence: float).
+    """
+    _, _, S = baseline_stft(x_clean, fs, stft_cfg)
+    Pm = np.mean(np.abs(S) ** 2, axis=1)
+    floor = float(np.median(Pm))
+    peak = float(np.max(Pm))
+    margin_db = 10.0 * np.log10((peak + 1e-30) / (floor + 1e-30))
+    thr_db = float(adv_cfg.get("target_peak_margin_db", 8.0))
+    is_clut = margin_db < thr_db
+    conf = float(1.0 / (1.0 + np.exp(-abs(thr_db - margin_db) / 2.0)))
+    return is_clut, conf
+
+
 def estimate_body_doppler(x, fs, stft_cfg):
     """[1] Doppler thân: đỉnh phổ STFT trung bình, tinh chỉnh bằng FFT dài quanh đỉnh."""
     f, _, S = baseline_stft(x, fs, stft_cfg)
@@ -52,9 +86,18 @@ def extract_micro_doppler(x, fs, f_body, det):
     return signal.sosfiltfilt(sos, xb.real) + 1j * signal.sosfiltfilt(sos, xb.imag)
 
 
-def micro_doppler_bandwidth(f, P_mean, k_db):
-    """[4] B = f_max − f_min của các bin vượt sàn nhiễu (median) k dB."""
-    floor = np.median(P_mean)
+def micro_doppler_bandwidth(f, P_mean, k_db, adv_cfg=None):
+    """[4 | Vùng sửa của Người 2 - Med] B = f_max − f_min của các bin vượt sàn nhiễu k dB.
+
+    Mặc định Baseline dùng sàn nhiễu = median(P_mean).
+    Người 2 có thể thử bw_method = 'percentile' (vd phân vị 20%) hoặc lọc ngoại lai trong configs/stft_advanced.json.
+    """
+    method = (adv_cfg or {}).get("bw_method", "median")
+    if method == "percentile":
+        q = float((adv_cfg or {}).get("bw_percentile", 20.0))
+        floor = float(np.percentile(P_mean, q))
+    else:
+        floor = float(np.median(P_mean))
     mask = P_mean > floor * 10 ** (k_db / 10)
     if not np.any(mask):
         return 0.0, None, None, floor
@@ -133,14 +176,34 @@ def estimate_rotor_freq(y, fs, f_edge, det):
 def detect(x, fs, cfg, keep_maps=False):
     """Chạy toàn pipeline trên 1 vector I/Q phức. Trả về dict kết quả."""
     stft_cfg, det = cfg["stft"], cfg["detector"]
-    x = np.asarray(x).reshape(-1).astype(np.complex128)
-    x = x - np.mean(x)                         # bỏ DC (thành phần tĩnh; clutter = 0 nên ~0)
+    adv_cfg = cfg.get("advanced") or {}
+    x_raw = np.asarray(x).reshape(-1).astype(np.complex128)
+    x = x_raw - np.mean(x_raw)                 # bỏ DC (thành phần tĩnh; clutter = 0 nên ~0)
+
+    # [0-Adv] Khử clutter động quanh 0 Hz (chỉ chạy khi bật trong configs/stft_advanced.json)
+    if adv_cfg.get("clutter_filter_enabled"):
+        x = suppress_clutter(x, fs, adv_cfg)
+
+    # [0b-Adv] Phân loại lớp thứ 3 'clutter' (chỉ chạy khi bật trong configs/stft_advanced.json)
+    if adv_cfg.get("clutter_class_enabled"):
+        clut_flag, clut_conf = is_clutter_only(x, fs, stft_cfg, adv_cfg)
+        if clut_flag:
+            f, t, Sy = baseline_stft(x, fs, stft_cfg)
+            P_mean = np.mean(np.abs(Sy) ** 2, axis=1)
+            out = dict(bandwidth_hz=0.0, f_lo_hz=None, f_hi_hz=None,
+                       noise_floor=float(np.median(P_mean)),
+                       f_body_hz=0.0, f_body_coarse_hz=0.0, predicted_class="clutter",
+                       confidence_score=clut_conf, rotor_freq_hz=None, line_spacing_hz=None)
+            if keep_maps:
+                _, _, Sx = baseline_stft(x_raw - np.mean(x_raw), fs, stft_cfg)
+                out.update(f=f, t=t, S_raw=Sx, S_md=Sy, P_mean=P_mean, y_md=x)
+            return out
 
     f_body, f_coarse = estimate_body_doppler(x, fs, stft_cfg)
     y = extract_micro_doppler(x, fs, f_body, det)
     f, t, Sy = baseline_stft(y, fs, stft_cfg)
     P_mean = np.mean(np.abs(Sy) ** 2, axis=1)
-    bw, f_lo, f_hi, floor = micro_doppler_bandwidth(f, P_mean, det["bw_threshold_db"])
+    bw, f_lo, f_hi, floor = micro_doppler_bandwidth(f, P_mean, det["bw_threshold_db"], adv_cfg)
 
     T0 = det.get("T0_hz")
     if T0 is None:
@@ -157,9 +220,9 @@ def detect(x, fs, cfg, keep_maps=False):
 
     out = dict(bandwidth_hz=bw, f_lo_hz=f_lo, f_hi_hz=f_hi, noise_floor=floor,
                f_body_hz=f_body, f_body_coarse_hz=f_coarse, predicted_class=pred,
-               confidence_score=conf, rotor_freq_hz=rotor if pred != "bird" else None,
+               confidence_score=conf, rotor_freq_hz=rotor if pred == "uav" else None,
                line_spacing_hz=spacing)
     if keep_maps:
-        fx, tx, Sx = baseline_stft(x, fs, stft_cfg)
+        fx, tx, Sx = baseline_stft(x_raw - np.mean(x_raw), fs, stft_cfg)
         out.update(f=f, t=t, S_raw=Sx, S_md=Sy, P_mean=P_mean, y_md=y)
     return out
