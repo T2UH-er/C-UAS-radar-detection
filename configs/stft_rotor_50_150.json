@@ -1,0 +1,35 @@
+{
+  "_comment": "Cấu hình thuật toán Advanced (nhóm 3C). Khối 'stft' GIỮ NGUYÊN theo Baseline v1.0. Khối 'detector' & 'advanced' là nơi Người 2 (mức medium: bandwidth/T0/f_rot) và Người 3 (mức high: lọc clutter & phân loại lớp clutter) bật/chỉnh tham số thử nghiệm.",
+  "baseline_version": "v1.0",
+  "stft": {
+    "window": "Hanning",
+    "nperseg": 128,
+    "overlap_pct": 75,
+    "noverlap": 96,
+    "hop_size": 32,
+    "nfft": 256
+  },
+  "detector": {
+    "body_highpass_hz": 50.0,
+    "highpass_order": 4,
+    "bw_threshold_db": 3.0,
+    "T0_hz": 1464.8,
+    "T0_fs_hz": 10000.0,
+    "confidence_scale_hz": null,
+    "rotor_search_hz": [
+      95.0,
+      305.0
+    ],
+    "rotor_line_fmin_hz": 80.0,
+    "n_blades_per_rotor": 2
+  },
+  "advanced": {
+    "clutter_filter_enabled": true,
+    "clutter_notch_hz": 120.0,
+    "clutter_notch_order": 4,
+    "clutter_class_enabled": true,
+    "target_peak_margin_db": 8.0,
+    "bw_method": "median",
+    "bw_percentile": 20.0
+  }
+}

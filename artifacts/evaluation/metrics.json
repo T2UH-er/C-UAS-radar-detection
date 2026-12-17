@@ -46,22 +46,22 @@
       ]
     ]
   },
-  "rotor_freq_MAE_hz": 0.03391014087942921,
-  "rotor_freq_RMSE_hz": 0.03916795637948318,
+  "rotor_freq_MAE_hz": 11.598860363529242,
+  "rotor_freq_RMSE_hz": 26.012674233010312,
   "rotor_freq_n": 10,
-  "time_avg_ms": 175.6095,
+  "time_avg_ms": 11.355500000000001,
   "roc": {
     "score": "micro_doppler_bandwidth_hz",
     "positive_class": "uav",
     "auc": 1.0,
     "n_pos": 10,
     "n_neg": 10,
-    "T0_hz": 2246.1,
+    "T0_hz": 1464.8,
     "T0_tpr": 1.0,
     "T0_fpr": 0.0,
     "acc_100pct_T0_range_hz": [
       390.6,
-      4648.4
+      3085.9
     ]
   }
 }

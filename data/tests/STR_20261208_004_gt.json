@@ -2,7 +2,7 @@
   "sample_id": "STR_20261208_004",
   "class": "uav",
   "num_rotors": 4,
-  "rotor_freq": 126.46282380222179,
+  "rotor_freq": 142.92564760444358,
   "flapping_freq": null,
   "motion_state": "forward_flight",
   "radial_velocity": 7.908,

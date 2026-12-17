@@ -130,7 +130,7 @@ def _comb_score(Lm, f0, df, cands, fmin, fmax):
     for q in _COMB_FRACTIONS:
         m, n = mean_at(np.arange(0, kmax + 1) + q)
         pen = np.where(n > 0, np.maximum(pen, m), pen)
-    score = line - pen
+    score = line - 0.15 *pen
     score[(n_line < 4) | ~np.isfinite(pen)] = -np.inf   # cần ≥ 2 vạch mỗi phía
     return score
 
