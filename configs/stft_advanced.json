@@ -24,10 +24,10 @@
     "n_blades_per_rotor": 2
   },
   "advanced": {
-    "clutter_filter_enabled": false,
+    "clutter_filter_enabled": true,
     "clutter_notch_hz": 120.0,
     "clutter_notch_order": 4,
-    "clutter_class_enabled": false,
+    "clutter_class_enabled": true,
     "target_peak_margin_db": 8.0,
     "bw_method": "median",
     "bw_percentile": 20.0
