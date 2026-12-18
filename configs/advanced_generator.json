@@ -1,74 +1,29 @@
 {
-  "_comment": "Cấu hình chuẩn cho tập dữ liệu Advanced (nhóm 3C): mở rộng Clutter 3 mức (low/medium/high), thêm lớp thứ 3 (clutter-only), và tăng số điểm phản xạ trên thân & cánh của UAV và Chim. Giữ nguyên chuẩn giao diện Baseline v1.0 (fc = 5.8 GHz, fs = 10 kHz, T = 1.0 s, CSV 3 cột t_s, I, Q).",
-  "advanced_version": "v1.0",
+  "_comment": "Cấu hình sinh dữ liệu Advanced của Nhóm 3C: mở rộng tốc độ quay cánh quạt UAV sang [50, 150] Hz (3,000–9,000 RPM, sát trần Nyquist 152.07 Hz ở fs = 10 kHz, L = 0.12 m). Không sinh clutter; xuất chuẩn 100 mẫu .npy (complex64, shape [1, 10000]) + manifest.json đồng bộ 3 nhóm.",
+  "advanced_version": "v2.1-rotor-50-150-npy100",
   "baseline_config": "configs/baseline_generator.json",
+  "dataset_name": "rotor_50_150",
+  "format": "npy",
   "id_date": "20261215",
   "timestamp0": 1765756800.0,
-  "clutter_reference_power": 1.0,
-  "bird_body_bob_amp_m": 0.01,
-  "levels": {
-    "low": {
-      "description": "Clutter nhẹ (không gian thoáng, ít cây) + số điểm phản xạ bậc thấp",
-      "start_index": 101,
-      "seed": 3101,
-      "n_samples_per_class": 5,
-      "n_clutter_samples": 5,
-      "snr_db_range": [5.0, 20.0],
-      "clutter": {
-        "scr_db_range": [5.0, 10.0],
-        "doppler_sigma_hz_range": [10.0, 20.0],
-        "static_power_ratio": 0.5
-      },
-      "drone": {
-        "body_scatter_points": 5,
-        "points_per_blade": 3
-      },
-      "bird": {
-        "body_scatter_points": 3,
-        "points_per_wing": 6
-      }
+  "rotor_freq_hz": [
+    50.0,
+    150.0
+  ],
+  "snr_db_range": [
+    -5.0,
+    20.0
+  ],
+  "splits": {
+    "eval": {
+      "n_samples_per_class": 50,
+      "seed": 3401,
+      "start_index": 401
     },
-    "medium": {
-      "description": "Clutter trung bình (đô thị / công viên có cây gió vừa) + số điểm phản xạ bậc vừa",
-      "start_index": 201,
-      "seed": 3201,
-      "n_samples_per_class": 5,
-      "n_clutter_samples": 5,
-      "snr_db_range": [0.0, 15.0],
-      "clutter": {
-        "scr_db_range": [-3.0, 3.0],
-        "doppler_sigma_hz_range": [20.0, 40.0],
-        "static_power_ratio": 0.5
-      },
-      "drone": {
-        "body_scatter_points": 9,
-        "points_per_blade": 5
-      },
-      "bird": {
-        "body_scatter_points": 5,
-        "points_per_wing": 9
-      }
-    },
-    "high": {
-      "description": "Clutter mạnh (nhiều vật cản / rừng cây gió mạnh, SCR < 0 dB) + số điểm phản xạ mật độ cao (blade flash)",
-      "start_index": 301,
-      "seed": 3301,
-      "n_samples_per_class": 5,
-      "n_clutter_samples": 5,
-      "snr_db_range": [-5.0, 10.0],
-      "clutter": {
-        "scr_db_range": [-10.0, -5.0],
-        "doppler_sigma_hz_range": [30.0, 60.0],
-        "static_power_ratio": 0.5
-      },
-      "drone": {
-        "body_scatter_points": 9,
-        "points_per_blade": 12
-      },
-      "bird": {
-        "body_scatter_points": 7,
-        "points_per_wing": 15
-      }
+    "train": {
+      "n_samples_per_class": 50,
+      "seed": 3501,
+      "start_index": 501
     }
   }
 }

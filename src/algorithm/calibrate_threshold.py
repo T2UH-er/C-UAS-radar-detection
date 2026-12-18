@@ -1,7 +1,7 @@
 """
 calibrate_threshold.py — Tìm ngưỡng T0 cho bandwidth micro-Doppler (bước cuối sheet Tong_Quan).
 
-    python src/algorithm/calibrate_threshold.py --train-dir data/train --config configs/stft_hanning_128.json
+    python src/algorithm/calibrate_threshold.py --train-dir data/train --config configs/stft_baseline.json
 
 Cách làm: chạy pipeline (chưa có T0) trên tập TRAIN (seed khác tập đánh giá), lấy B của
 từng mẫu. B luôn là bội của Δf = fs/nfft (= 39.06 Hz ở fs = 10 kHz), nên quét T0 tại các điểm (k+½)·Δf
@@ -23,7 +23,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.cuas_common import REPO_ROOT, list_signal_csvs, load_json, load_sample, save_json  # noqa: E402
+from common.cuas_common import REPO_ROOT, list_signal_files, load_json, load_sample, save_json  # noqa: E402
 from algorithm.cuas_detector import detect  # noqa: E402
 
 
@@ -47,7 +47,7 @@ def best_threshold(bw, y_uav, df=None):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--train-dir", default=str(REPO_ROOT / "data" / "train"))
-    ap.add_argument("--config", default=str(REPO_ROOT / "configs" / "stft_hanning_128.json"))
+    ap.add_argument("--config", default=str(REPO_ROOT / "configs" / "stft_baseline.json"))
     ap.add_argument("--fig", default=str(REPO_ROOT / "artifacts" / "figures" / "fig_T0_calibration.png"))
     a = ap.parse_args(argv)
     cfg = load_json(a.config)
@@ -56,7 +56,7 @@ def main(argv=None):
 
     bws, ys, snrs, fss = [], [], [], []
     df = None
-    for m in list_signal_csvs(a.train_dir):
+    for m in list_signal_files(a.train_dir):
         gt_path = Path(a.train_dir) / f"{m.stem}_gt.json"
         meta, x = load_sample(m, gt_path)
         gt = load_json(gt_path)
@@ -67,7 +67,7 @@ def main(argv=None):
         snr = gt.get("snr_db", meta.get("snr_db"))
         snrs.append(np.nan if snr is None else snr)
     if not bws:
-        print(f"[lỗi] không có mẫu .csv nào trong {a.train_dir} → chạy generate_baseline.py --split train trước",
+        print(f"[lỗi] không có mẫu .npy/.csv nào trong {a.train_dir} → chạy generator --split train trước",
               file=sys.stderr)
         return 1
     bw, y = np.array(bws), np.array(ys)

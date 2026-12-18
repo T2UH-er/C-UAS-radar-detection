@@ -1,5 +1,5 @@
 {
-  "_comment": "Cấu hình thuật toán Advanced (nhóm 3C). Khối 'stft' GIỮ NGUYÊN theo Baseline v1.0. Khối 'detector' & 'advanced' là nơi Người 2 (mức medium: bandwidth/T0/f_rot) và Người 3 (mức high: lọc clutter & phân loại lớp clutter) bật/chỉnh tham số thử nghiệm.",
+  "_comment": "Cấu hình thuật toán Advanced tích hợp (Nhóm 3C): giữ nguyên khối 'stft' của Baseline v1.0; tích hợp (1) mở rộng tốc độ quay cánh quạt 50–150 Hz (T0 = 1464.8 Hz, rotor_search_hz = [95, 305] Hz), (2) phòng thủ clutter thích nghi cho nhóm 3A (clutter_adaptive = true), và (3) phát hiện lược vạch phổ điều hòa trừ khe trống (harmonic_comb_enabled = true) để đối phó mô hình 100 điểm dồn về gốc lá của nhóm 3B.",
   "baseline_version": "v1.0",
   "stft": {
     "window": "Hanning",
@@ -12,24 +12,36 @@
   "detector": {
     "body_highpass_hz": 50.0,
     "highpass_order": 4,
-    "bw_threshold_db": 3.0,
-    "T0_hz": 2246.1,
+    "bw_threshold_db": 2.2,
+    "T0_hz": 1464.8,
     "T0_fs_hz": 10000.0,
     "confidence_scale_hz": null,
     "rotor_search_hz": [
-      20.0,
-      600.0
+      95.0,
+      305.0
     ],
-    "rotor_line_fmin_hz": 100.0,
+    "rotor_line_fmin_hz": 80.0,
+    "comb_penalty_weight": 1.15,
     "n_blades_per_rotor": 2
   },
   "advanced": {
     "clutter_filter_enabled": true,
+    "clutter_adaptive": true,
+    "clutter_detect_db": 6.0,
+    "clutter_edge_db": 4.5,
     "clutter_notch_hz": 120.0,
+    "clutter_notch_margin_hz": 35.0,
+    "clutter_max_notch_hz": 210.0,
     "clutter_notch_order": 4,
     "clutter_class_enabled": true,
     "target_peak_margin_db": 8.0,
-    "bw_method": "median",
-    "bw_percentile": 20.0
+    "bw_method": "percentile",
+    "bw_percentile": 20.0,
+    "harmonic_comb_enabled": true,
+    "harmonic_welch_nperseg": 1024,
+    "harmonic_welch_deadzone_db": 1.8,
+    "harmonic_welch_threshold": 1.5,
+    "harmonic_fft_deadzone_db": 9.5,
+    "harmonic_fft_threshold": 1.2
   }
 }

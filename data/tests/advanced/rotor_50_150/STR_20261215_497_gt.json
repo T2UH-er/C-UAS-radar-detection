@@ -1,0 +1,18 @@
+{
+  "sample_id": "STR_20261215_497",
+  "class": "bird",
+  "num_rotors": null,
+  "rotor_freq": null,
+  "flapping_freq": 5.0,
+  "motion_state": "forward_flight",
+  "radial_velocity": 4.904,
+  "true_body_doppler_hz": 189.77,
+  "n_scatter_points": 7,
+  "snr_db": -1.13,
+  "clutter_level": "none",
+  "range": 261.15,
+  "azimuth": -7.93,
+  "elevation": 6.22,
+  "flap_amplitude_deg": 43.066,
+  "wing_length_m": 0.275
+}

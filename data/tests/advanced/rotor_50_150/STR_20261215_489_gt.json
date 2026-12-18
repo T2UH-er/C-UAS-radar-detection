@@ -1,0 +1,16 @@
+{
+  "sample_id": "STR_20261215_489",
+  "class": "uav",
+  "num_rotors": 4,
+  "rotor_freq": 102.78429423708842,
+  "flapping_freq": null,
+  "motion_state": "forward_flight",
+  "radial_velocity": 8.031,
+  "true_body_doppler_hz": 310.74,
+  "n_scatter_points": 9,
+  "snr_db": 7.82,
+  "clutter_level": "none",
+  "range": 394.8,
+  "azimuth": -48.0,
+  "elevation": 14.5
+}

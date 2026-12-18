@@ -1,53 +1,51 @@
-# Advanced Data Generator & Experiment Guide (Nhóm 3C)
+# Advanced Data Generator & Experiment Guide (Nhóm 3C — `rotor_50_150`, 100 mẫu `.npy`)
 
-Khung chuẩn Advanced mở rộng Baseline v1.0 (`fc = 5.8 GHz`, `fs = 10 kHz`, CSV 3 cột `t_s, I, Q`) theo 2 trục đã thống nhất giữa 3 nhóm:
-1. **Tăng Clutter** (tĩnh `0 Hz` + động phổ Gauss quanh `0 Hz`) theo 3 mức `low / medium / high` và bổ sung **lớp thứ 3 (`clutter`-only)**.
-2. **Tăng số điểm phản xạ trên thân và cánh** của UAV và Chim (lên đến `105` điểm UAV / `37` điểm chim ở mức `high`).
+Theo phân công giữa 3 nhóm (3A: Clutter, 3B: 100 điểm phản xạ, **3C: tốc độ quay cánh quạt UAV**), Nhóm 3C mở rộng `rotor_freq_hz` từ dải Baseline `80–130 Hz` (`4,800–7,800 RPM`) sang **`50–150 Hz`** (`3,000–9,000 RPM`, tổng Doppler cực đại `4,939.9 Hz < 5,000 Hz` bám sát trần Nyquist ở `fs = 10 kHz`, `L = 0.12 m`), không thêm clutter và xuất chuẩn **100 mẫu `.npy`** (`complex64`, shape `[1, 10000]`) + `manifest.json` đồng bộ 3 nhóm.
 
-Cấu hình chuẩn: [`configs/advanced_generator.json`](../../../configs/advanced_generator.json)  
-Cấu hình thuật toán thử nghiệm: [`configs/stft_advanced.json`](../../../configs/stft_advanced.json)
+- Cấu hình sinh dữ liệu Advanced: [`configs/advanced_generator.json`](../../../configs/advanced_generator.json)
+- Cấu hình thuật toán Advanced: [`configs/stft_advanced.json`](../../../configs/stft_advanced.json) *(tích hợp tối ưu `50–150 Hz`, lọc clutter thích nghi cho nhóm 3A, và lược vạch phổ điều hòa trừ khe trống cho dữ liệu 100 điểm của nhóm 3B)*
 
 ---
 
-## 1. Lệnh chạy nhanh cho từng thành viên (chạy từ thư mục gốc repo)
+## Lệnh chạy nhanh (từ thư mục gốc repo)
 
-### Người 1 — Mức `low` + Ảnh hưởng của số điểm phản xạ (branch `exp/low-scatter`)
+### 1. Sinh dữ liệu mở rộng `50–150 Hz` (100 mẫu `.npy`)
 ```powershell
-# Chạy trọn gói mức low (tự sinh data nếu chưa có → validate → detect → evaluate → plot)
-python src/evaluator/run_advanced_experiment.py --level low --config configs/stft_hanning_128.json
+# Sinh tập đánh giá eval (100 mẫu .npy: 50 uav + 50 bird + manifest.json) → data/advanced/rotor_50_150/
+python src/data_generator/advanced/generate_advanced.py --split eval
 
-# Cô lập ảnh hưởng của số điểm phản xạ (tắt clutter, quét từ ít điểm → nhiều điểm)
-python src/data_generator/advanced/generate_advanced.py --level low --no-clutter --drone-body-points 1 --points-per-blade 1  --bird-body-points 1 --points-per-wing 3  --out-tag scatter_base
-python src/data_generator/advanced/generate_advanced.py --level low --no-clutter --drone-body-points 5 --points-per-blade 5  --bird-body-points 5 --points-per-wing 9  --out-tag scatter_mid
-python src/data_generator/advanced/generate_advanced.py --level low --no-clutter --drone-body-points 9 --points-per-blade 12 --bird-body-points 7 --points-per-wing 15 --out-tag scatter_high
+# (Tùy chọn) Sinh tập train riêng (100 mẫu, gitignored) để hiệu chỉnh ngưỡng T0
+python src/data_generator/advanced/generate_advanced.py --split train
 
-python src/evaluator/run_advanced_experiment.py --level scatter_base --config configs/stft_hanning_128.json
-python src/evaluator/run_advanced_experiment.py --level scatter_mid  --config configs/stft_hanning_128.json
-python src/evaluator/run_advanced_experiment.py --level scatter_high --config configs/stft_hanning_128.json
+# (Tùy chọn) Xuất dạng CSV hoặc ghi đè dải f_rot / số mẫu / seed
+python src/data_generator/advanced/generate_advanced.py --split eval --format csv
+python src/data_generator/advanced/generate_advanced.py --split eval --rotor-freq-min 50 --rotor-freq-max 150 --n-per-class 50 --seed 3401
 ```
 
-### Người 2 — Mức `medium` + Cải tiến đo Bandwidth / `T0` / `f_rot` (branch `exp/med-tuning`)
+### 2. Chạy so sánh Trước vs. Sau trên 100 mẫu `.npy` (trọn gói 1 lệnh)
 ```powershell
-# 1. Đo Baseline trước khi sửa
-python src/evaluator/run_advanced_experiment.py --level medium --config configs/stft_hanning_128.json
+# Trước nâng cấp (configs/stft_baseline.json → Acc 99.0%, MAE f_rot = 4.686 Hz)
+python src/evaluator/run_advanced_experiment.py --config configs/stft_baseline.json
 
-# 2. Chỉnh configs/stft_advanced.json & micro_doppler_bandwidth()/estimate_rotor_freq() trong cuas_detector.py
-# 3. Đo lại sau khi sửa để so sánh Trước vs. Sau
-python src/evaluator/run_advanced_experiment.py --level medium --config configs/stft_advanced.json
+# Sau nâng cấp (configs/stft_advanced.json → Acc 100.0%, MAE f_rot = 0.030 Hz)
+python src/evaluator/run_advanced_experiment.py --config configs/stft_advanced.json
 ```
 
-### Người 3 — Mức `high` + Bộ lọc khử Clutter & Lớp `clutter` (branch `exp/high-clutter`)
+### 3. Xuất gói Challenge Data của Nhóm 3C (gồm đủ `eval/` + `dap_an/`, đồng bộ cấu trúc 3B)
 ```powershell
-# 1. Đo Baseline trước khi sửa
-python src/evaluator/run_advanced_experiment.py --level high --config configs/stft_hanning_128.json
-
-# 2. Bật & chỉnh configs/stft_advanced.json (khối advanced.clutter_*) và suppress_clutter()/is_clutter_only() trong cuas_detector.py
-# 3. Đo lại sau khi sửa để so sánh Trước vs. Sau
-python src/evaluator/run_advanced_experiment.py --level high --config configs/stft_advanced.json
+python src/data_generator/advanced/generate_advanced.py --split eval --export-challenge artifacts/challenge_Team-3C
 ```
+Kết quả tại `artifacts/challenge_Team-3C/`:
+- `eval/`: `100` file `STR_20261215_401..500.npy` + `manifest.json` + `README.md` (**không chứa đáp án**, gửi nhóm khác chạy).
+- `dap_an/`: `dap_an.csv` (`filename,label_goc`) + `thong_so_that.csv` (11 cột) + `gt/` (`100` file `*_gt.json`) + `README.md`.
 
-### Xuất gói Challenge Data sạch gửi các nhóm khác (đủ 3 folder `low/`, `medium/`, `high/`, không chứa đáp án)
+### 4. Chạy test chéo trên Challenge Data của nhóm 3B & 3A
 ```powershell
-python src/data_generator/advanced/generate_advanced.py --level all --export-challenge artifacts/challenge_Team-3C
+# Nhóm 3B (100 mẫu .npy + manifest.json → đạt 95.0%, MAE f_rot = 0.144 Hz trên đáp án thật 3B)
+python src/algorithm/run_batch.py --data-dir data/3B/eval --config configs/stft_advanced.json `
+       --out-dir artifacts/predictions_3B --summary-csv artifacts/predictions_3B/predictions_3B.csv
+
+# Nhóm 3A (thêm --fs 10000 nếu thư mục .npy không có manifest.json)
+python src/algorithm/run_batch.py --data-dir data/3A/eval --fs 10000 --config configs/stft_advanced.json `
+       --out-dir artifacts/predictions_3A --summary-csv artifacts/predictions_3A/predictions_3A.csv
 ```
-Upload nguyên thư mục `artifacts/challenge_Team-3C/` lên Google Drive chung (`Projects/Project-1/Team-3C/`) trước buổi bảo vệ tối thiểu **48 giờ**.

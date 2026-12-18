@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from common.cuas_common import REPO_ROOT, baseline_stft, load_json, load_sample, to_db  # noqa: E402
+from common.cuas_common import REPO_ROOT, baseline_stft, find_signal_file, load_json, load_sample, to_db  # noqa: E402
 
 F_MAX_HZ = 6000.0      # vẽ tối đa ±6 kHz; ở fs = 10 kHz cả dải chỉ có ±5 kHz (Doppler drone ≤ ~4.4 kHz)
 MAX_COLUMNS = 400      # gộp khung STFT để mỗi ô ≤ 400 cột ảnh (fs = 10 kHz: 309 khung → không gộp)
@@ -59,7 +59,7 @@ def main(argv=None):
     axes = np.atleast_2d(axes)
     for k, sid in enumerate(ids):
         ax = axes[k // ncol, k % ncol]
-        meta, P, t_end, f_top = tile(Path(a.data_dir) / f"{sid}.csv")
+        meta, P, t_end, f_top = tile(find_signal_file(a.data_dir, sid))
         vmax = P.max()
         ax.imshow(P, origin="lower", aspect="auto", cmap="jet", vmin=vmax - 50, vmax=vmax,
                   extent=[0, t_end, -f_top / 1e3, f_top / 1e3])

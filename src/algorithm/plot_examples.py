@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.cuas_common import C0, REPO_ROOT, load_json, load_sample, to_db  # noqa: E402
+from common.cuas_common import C0, REPO_ROOT, find_signal_file, load_json, load_sample, to_db  # noqa: E402
 from algorithm.cuas_detector import detect  # noqa: E402
 
 
@@ -40,7 +40,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default=str(REPO_ROOT / "data" / "baseline"))
     ap.add_argument("--gt-dir", default=str(REPO_ROOT / "data" / "tests"))
-    ap.add_argument("--config", default=str(REPO_ROOT / "configs" / "stft_hanning_128.json"))
+    ap.add_argument("--config", default=str(REPO_ROOT / "configs" / "stft_baseline.json"))
     ap.add_argument("--gen-config", default=str(REPO_ROOT / "configs" / "baseline_generator.json"),
                     help="chỉ để lấy fc, chiều dài lá, tần số vỗ cánh cho đường lý thuyết")
     ap.add_argument("--uav"); ap.add_argument("--bird")
@@ -60,7 +60,7 @@ def main(argv=None):
     fig, ax = plt.subplots(2, 4, figsize=(20, 8))
     for row, cls in enumerate(("uav", "bird")):
         sid = sids[cls]
-        meta, x = load_sample(Path(a.data_dir) / f"{sid}.csv")
+        meta, x = load_sample(find_signal_file(a.data_dir, sid))
         gt = load_json(Path(a.gt_dir) / f"{sid}_gt.json")
         snr = gt.get("snr_db", meta.get("snr_db"))
         fs = float(meta["fs"])

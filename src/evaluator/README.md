@@ -2,68 +2,42 @@
 
 | File | Vai trò |
 |---|---|
-| `evaluate.py` | metrics + `results.csv` (filename, label_goc, label_du_doan) + ROC–AUC (`roc_curve.csv`, `roc_auc.png`) + hình |
-| `validate_dataset.py` | kiểm tra 4 điều kiện hợp lệ cho cả tập |
-| `../common/cuas_common.py › validate_sample()` | logic kiểm tra dùng chung |
+| `evaluate.py` | Tính metrics + `results.csv` (`filename, label_goc, label_du_doan`) + ROC–AUC (`roc_curve.csv`, `roc_auc.png`) + `confusion_matrix.png`, `accuracy_vs_snr.png` |
+| `validate_dataset.py` | Kiểm tra 4 điều kiện hợp lệ cho cả thư mục dữ liệu (`.npy` hoặc `.csv`) |
+| `run_advanced_experiment.py` | Chạy trọn gói 1 lệnh cho tập Advanced (`tự sinh data → validate → run_batch → evaluate → plot_examples`) |
+| `../common/cuas_common.py › validate_sample() / load_sample()` | Logic kiểm tra & đọc tín hiệu dùng chung (`.npy`, `.csv`, `.json`, `manifest.json`) |
 
-## Metric
+## Chỉ số đánh giá (Metrics)
 
 | Metric | Công thức | Đơn vị |
 |---|---|---|
-| Accuracy | Σ đúng / N | % |
-| Precision P_c | TP_c / (số mẫu dự đoán là c) | 0–1 |
-| Recall R_c | TP_c / (số mẫu thật là c) | 0–1 |
-| F1 | 2PR/(P+R) | 0–1 |
-| Confusion matrix | 3×3 uav/bird/clutter, hàng = thật, cột = dự đoán | – |
-| MAE / RMSE rotor_freq | trên các mẫu UAV có ước lượng | Hz |
-| Time_avg | trung bình `processing_time_ms` | ms |
-| ROC–AUC | quét ngưỡng T0 trên B: TPR = drone đoán đúng / tổng drone, FPR = chim bị đoán là drone / tổng chim; AUC = diện tích dưới đường ROC = xác suất 1 drone bất kỳ có B lớn hơn 1 chim bất kỳ | 0–1 |
+| Accuracy | $\sum \text{đúng} / N$ | % |
+| Precision $P_c$, Recall $R_c$, $F_1$ | Tính cho từng lớp `uav`, `bird`, `clutter` | 0–1 |
+| Confusion matrix | Ma trận `3×3` (`uav / bird / clutter`), hàng = thật, cột = dự đoán | – |
+| MAE / RMSE `rotor_freq` | Sai số trên các mẫu UAV có ước lượng `f_rot` | Hz |
+| `Time_avg` | Trung bình `processing_time_ms` | ms |
+| ROC–AUC | Quét ngưỡng `T0` trên `micro_doppler_bandwidth_hz` (`uav` = dương, `bird` = âm) | 0–1 |
 
-## Điều kiện hợp lệ → mã lỗi (mẫu bị loại, ghi `artifacts/evaluation/evaluator.log`)
+## 4 điều kiện hợp lệ → mã lỗi Baseline
 
-Mỗi mẫu = 1 file `<sample_id>.csv` + nhãn thật `data/tests/<sample_id>_gt.json` (có `snr_db` để kiểm tra dải SNR
-và vẽ độ chính xác theo SNR). Nếu cạnh file CSV có file metadata `.json` cùng tên (gói Baseline gốc) thì kiểm tra
-thêm fs, SNR, STFT, shape khai báo trong đó.
+Mỗi mẫu gồm 1 file tín hiệu (`<sample_id>.npy` hoặc `<sample_id>.csv`) + nhãn thật `<sample_id>_gt.json`. Nếu cạnh file tín hiệu có `<sample_id>.json` metadata thì kiểm tra thêm toàn bộ trường khai báo; nếu thư mục `.npy` có `manifest.json` thì tự đọc `fs_hz`.
 
 | Điều kiện | Mã lỗi |
 |---|---|
-| sample_id khớp tên .csv / .json / _gt.json; `tensor_file` trong .json trỏ đúng file .csv | `mismatch_id` |
-| file tín hiệu là .csv, tiêu đề `t_s,I,Q`, cả file đúng 3 cột, ≥ 128 dòng; shape, dtype thực = khai báo | `invalid_tensor_shape` |
-| không có dòng thiếu ô, ô trống, chữ, NaN, Inf | `corrupted_data_nan` |
-| fs > 0, `t_s` tăng (và khớp fs trong .json nếu có, ±1 %), snr_db trong nhãn thật ∈ [-10, 30], STFT = Hann/128/96/256/32 | `out_of_range_parameter` |
-| không tìm thấy file .csv (hoặc .json khi chạy kiểu Baseline) | thiếu tệp (exit 2) |
+| `sample_id` khớp tên file tín hiệu / `.json` / `_gt.json`; `tensor_file` khớp | `mismatch_id` |
+| Đuôi `.npy` (`[1, N]`, `[N]`, `[2, N]`, `[N, 2]`, `≥ 128` mẫu) hoặc `.csv` (3 cột `t_s,I,Q`, `≥ 128` dòng); khớp shape/dtype nếu có `.json` | `invalid_tensor_shape` |
+| Không chứa ô trống, chữ, `NaN`, `Inf` hoặc file hỏng | `corrupted_data_nan` |
+| `fs > 0`, `t_s` tăng (với `.csv`), `snr_db ∈ [-10, 30]` dB, `STFT = Hann/128/96/256/32` | `out_of_range_parameter` |
+| Thiếu file đầu vào / thiếu file tín hiệu trỏ bởi `.json` | `missing_file` (exit 2) |
 
-```bash
-python src/evaluator/evaluate.py
-```
-Kết quả mẫu (tập eval 20 mẫu = 10 uav + 10 bird, fs = 10 kHz, seed 2026, drone 9 điểm, T0 = 2246.1 Hz):
+## Kết quả kiểm chứng thực tế
 
-| Metric | Giá trị |
-|---|---|
-| Accuracy | 100 % (20/20) |
-| UAV: P / R / F1 | 1.00 / 1.00 / 1.00 |
-| Bird: P / R / F1 | 1.00 / 1.00 / 1.00 |
-| CM (hàng = thật uav/bird, cột = dự đoán uav/bird) | [[10, 0], [0, 10]] |
-| MAE / RMSE f_rot (10 UAV) | 0.034 / 0.039 Hz (10/10 sai < 0.1 Hz) |
-| ROC–AUC (điểm số = B) | 1.000 |
-| Time_avg | ≈ 40 ms/mẫu |
+| Bộ dữ liệu | Cấu hình | Hợp lệ | Accuracy | `uav` P/R/F1 | `bird` P/R/F1 | MAE / RMSE `f_rot` | `ROC–AUC` (theo `B`) | `Time_avg` |
+|---|---|---:|---:|---|---|---|---:|---:|
+| **Baseline v1.0** (`20` mẫu `.csv`) | `stft_baseline.json` | `20/20` | **100.0%** | `1.00 / 1.00 / 1.00` | `1.00 / 1.00 / 1.00` | `0.034 / 0.039 Hz` | `1.000` | `~42 ms` |
+| **Baseline v1.0** (`20` mẫu `.csv`) | `stft_advanced.json` | `20/20` | **100.0%** | `1.00 / 1.00 / 1.00` | `1.00 / 1.00 / 1.00` | `0.028 / 0.036 Hz` | `1.000` | `~17 ms` |
+| **3C `rotor_50_150`** (`100` mẫu `.npy`) | `stft_baseline.json` | `100/100` | `99.0%` | `1.00 / 0.98 / 0.99` | `0.98 / 1.00 / 0.99` | `4.686 / 32.586 Hz` | `0.990` | `~41 ms` |
+| **3C `rotor_50_150`** (`100` mẫu `.npy`) | `stft_advanced.json` | `100/100` | **100.0%** | `1.00 / 1.00 / 1.00` | `1.00 / 1.00 / 1.00` | **`0.030 / 0.037 Hz`** | **`1.000`** | `~17 ms` |
+| **3B `hard_100pts`** (`100` mẫu `.npy`, đáp án thật 3B) | `stft_advanced.json` | `100/100` | **`95.0%`** | `0.96 / 0.94 / 0.95` | `0.94 / 0.96 / 0.95` | **`0.144 / 0.176 Hz`** (`n=47`) | `0.917` | `~17 ms` |
 
-Đúng 100 % trên toàn bộ 20 mẫu (SNR thực tế −4.8…17.9 dB, dải sinh −5…20 dB). Cách ước lượng f_rot: xem
-docs/data-model.md §3 mục 5. Xem `artifacts/evaluation/`.
-
-### ROC–AUC theo từng ngưỡng T0
-
-`roc_curve.csv`: mỗi dòng = 1 ngưỡng T0 (đặt giữa 2 giá trị B liên tiếp, từ cao xuống thấp) → TP, FP, TN, FN, TPR,
-FPR, Accuracy. Dòng đầu (T0 > B lớn nhất) = đoán tất cả là chim, dòng cuối (T0 < 0) = đoán tất cả là drone.
-`roc_auc.png`: (a) đường ROC + điểm T0 đang dùng, (b) TPR / FPR / Accuracy theo T0, (c) B từng mẫu theo SNR.
-
-| T0 [Hz] | TPR | FPR | Accuracy |
-|---|---|---|---|
-| > 7148 | 0.0 | 0.0 | 50 % |
-| 4824 | 0.9 | 0.0 | 95 % |
-| 391 … 4648 (gồm T0 = 2246) | 1.0 | 0.0 | **100 %** |
-| 371 | 1.0 | 0.1 | 95 % |
-| < 0 | 1.0 | 1.0 | 50 % |
-
-AUC = 1.000 vì B drone (≥ 4.6 kHz ≈ 2·f_tip) và B chim (≤ 0.4 kHz) cách nhau rất xa, kể cả ở SNR −5 dB.
-Với 20 mẫu, AUC chỉ là ước lượng thô: mỗi cặp drone–chim bị xếp ngược làm AUC giảm 1/100 = 0.01.
+*(Ghi chú: với bộ `hard_100pts` của nhóm 3B, `ROC–AUC = 0.917` chỉ phản ánh riêng đặc trưng băng thông `B` ở cột `micro_doppler_bandwidth_hz`; nhờ bổ sung đặc trưng lược vạch phổ điều hòa `harmonic_gap_comb_score()`, độ chính xác thực tế tăng lên **`95.0%`**, vượt trên cả mức trần lý thuyết `92.0%` của riêng `B`.)*

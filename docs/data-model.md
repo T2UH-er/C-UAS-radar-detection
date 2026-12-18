@@ -34,7 +34,7 @@ SNR định nghĩa trên toàn băng fs: `SNR = mean|s|² / σ²`.
 | `radar_type` | loại radar | – | CW | `configs/baseline_generator.json › from_baseline` |
 | `fc_hz` | tần số sóng mang | Hz | 5.8e9 (Baseline có cả 13 GHz; nhóm 3C chọn 5.8) | như trên; dùng ở `generate()` → `lam = C0/fc` |
 | `fs_hz` | tần số lấy mẫu | Hz | **10 000** (Baseline.xlsx ghi 100 000; nhóm 3C đổi ngày 2026-12-09, xem §3 mục 2) | như trên; `t = arange(N)/fs` |
-| `window` | cửa sổ STFT | – | Hanning | `configs/stft_hanning_128.json`, `baseline_stft()` |
+| `window` | cửa sổ STFT | – | Hanning | `configs/stft_baseline.json`, `baseline_stft()` |
 | `nperseg` | độ dài cửa sổ | mẫu | 128 (12.8 ms ở 10 kHz) | như trên |
 | `noverlap` / `overlap_pct` | chồng lấp | mẫu / % | 96 / 75 % | như trên |
 | `hop_size` | bước dịch khung | mẫu | 32 (3.2 ms) | như trên |
@@ -48,7 +48,7 @@ SNR định nghĩa trên toàn băng fs: `SNR = mean|s|² / σ²`.
 | `noise` | nhiễu | – | Gauss phức | `add_awgn()` |
 | `clutter_level` | clutter | – | 0 (không có) → metadata ghi `"none"` (Baseline liệt kê low/medium/high nhưng chốt clutter = 0) | `generate()` |
 | `snr_db_range` | SNR | dB | U[-5, 20] (Baseline: mỗi nhóm tự chọn trong khoảng này) | `generate()` |
-| Quy tắc phân loại | B > T0 → uav, ngược lại bird | Hz | T0 dò trên tập train (hiện 2246.1 Hz, dò ở fs = 10 kHz) | `calibrate_threshold.py` → `configs/stft_hanning_128.json`, dùng ở `cuas_detector.detect()` |
+| Quy tắc phân loại | B > T0 → uav, ngược lại bird | Hz | T0 dò trên tập train (hiện 2246.1 Hz, dò ở fs = 10 kHz) | `calibrate_threshold.py` → `configs/stft_baseline.json`, dùng ở `cuas_detector.detect()` |
 
 ### 2b. Bổ sung đã chốt (3 nhóm, 2026-12-08) — tham số Baseline.xlsx v1.0 chưa ghi
 
@@ -72,7 +72,7 @@ drone ở `simulate_uav()`, chim ở `simulate_bird()`, số mẫu/seed/thời l
 | `wing_length_m` | sải 1 cánh chim | m | U[0.25, 0.40] | v_tip ≤ A·2πf·L ≈ 10 m/s → ≤ 380 Hz |
 | `wing_point_amp_rel_body` | biên độ điểm cánh / thân | – | 0.3 | – |
 
-Chưa định nghĩa: dữ liệu advanced (`src/data_generator/advanced/` để trống).
+Mô hình dữ liệu Advanced của Nhóm 3C (`rotor_50_150`, 100 mẫu `.npy`): xem §5 bên dưới và `configs/advanced_generator.json`.
 
 ## 3. Nhận xét vật lý cần 3 nhóm lưu ý
 
@@ -121,3 +121,18 @@ Chưa định nghĩa: dữ liệu advanced (`src/data_generator/advanced/` để
 - Rotor cùng tốc độ, không có điều khiển (thực tế 4 rotor lệch nhau vài % → vạch phổ của 4 rotor lệch nhau,
   bước ước lượng f_rot cần kiểm tra lại với dữ liệu như vậy).
 - Chim chỉ có vỗ cánh dihedral đối xứng, không có xoắn cánh/nhún thân.
+
+## 5. Mô hình mở rộng Advanced của Nhóm 3C (`rotor_50_150`, `v2.1`)
+
+Theo phân công giữa 3 nhóm (3A: Clutter, 3B: 100 điểm phản xạ `hard_100pts`, **3C: mở rộng tốc độ quay cánh quạt UAV**), Nhóm 3C xây dựng bộ `data/advanced/rotor_50_150/` (`configs/advanced_generator.json`, `src/data_generator/advanced/generate_advanced.py`):
+
+| Tham số | Baseline v1.0 | Advanced 3C (`rotor_50_150`) | Ý nghĩa vật lý |
+|---|---|---|---|
+| `rotor_freq_hz` | `[80, 130]` Hz (`4,800–7,800 RPM`) | **`[50, 150]` Hz** (`3,000–9,000 RPM`) | Mở rộng gấp đôi dải tốc độ quay (từ micro-UAV bay chậm đến racing UAV) |
+| Doppler cực đại ($f_{\text{body}} + f_{\text{tip}}$) | `578 + 3 778 = 4 356 Hz` | `580 + 4 360 = 4 940 Hz` (`< 5 000 Hz`) | Bám sát trần Nyquist `152.07 Hz` ở `fs = 10 kHz`, `L = 0.12 m` mà không bị aliasing |
+| Số mẫu đánh giá & định dạng | `20` mẫu `.csv` (`10/10`) | **`100` mẫu `.npy`** (`50/50`) + `manifest.json` | `complex64`, shape `[1, 10000]`, đồng bộ giao diện Challenge 3 nhóm |
+| `seed` / `sample_id` | `2026` / `STR_20261208_001..020` | `3401` / `STR_20261215_401..500` | Tái lập từng byte; `train` riêng dùng seed `3501` (`501..600`) |
+
+Thách thức đặt ra với thuật toán Baseline:
+1. Ở cận dưới `50 Hz`, băng thông micro-Doppler UAV bị thu hẹp xuống gần `T0 = 2246.1 Hz` (Baseline nhầm `1/50` UAV thành chim → Acc `99.0%`), và vạch hài bậc nhất `2·f_rot = 100 Hz` tiến sát vùng cắt `50 Hz` của HPF.
+2. Tỷ số biên hài mở rộng lên `3×` (`100–300 Hz`) khiến bước tìm vạch phổ Baseline dễ khóa nhầm bội/ước hài (`MAE f_rot = 4.686 Hz`, `RMSE = 32.586 Hz`). Sau khi cập nhật `configs/stft_advanced.json`, thuật toán đạt **`100.0%` (`100/100`)** và **`MAE f_rot = 0.030 Hz`** (`RMSE = 0.037 Hz`).

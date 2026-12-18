@@ -29,32 +29,95 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.cuas_common import baseline_stft  # noqa: E402
 
 
-def suppress_clutter(x, fs, adv_cfg):
-    """[0-Adv | Vùng sửa của Người 3 - High] Khử clutter quanh 0 Hz trước khi tìm Doppler thân.
+def _detect_clutter_edge_hz(x, fs, stft_cfg, adv_cfg):
+    """Ước lượng tự động bề rộng 1 phía của vòm clutter đối xứng quanh 0 Hz.
+
+    Clutter động (cây cối, mặt đất) luôn phân bố ĐỐI XỨNG hai phía quanh 0 Hz,
+    còn Doppler thân mục tiêu bay (UAV/chim) nằm LỆCH VỀ MỘT PHÍA (+f_body hoặc -f_body).
+    Nhờ lấy min(Pm(+f), Pm(-f)) đối xứng quanh 0 Hz, hàm nhận diện chính xác khi nào
+    tín hiệu thực sự có clutter mà không bị đánh lừa bởi mục tiêu bay sạch (không clutter).
+    Trả về 0.0 nếu không phát hiện clutter quanh 0 Hz.
+    """
+    f, _, S = baseline_stft(x, fs, stft_cfg)
+    Pm = np.mean(np.abs(S) ** 2, axis=1)
+    floor = float(np.percentile(Pm, 20.0))
+    n = len(f)
+    zero_idx = int(np.argmin(np.abs(f)))
+    df = float(f[1] - f[0])
+
+    detect_db = float(adv_cfg.get("clutter_detect_db", 6.0))
+    edge_db = float(adv_cfg.get("clutter_edge_db", 4.5))
+    max_notch = float(adv_cfg.get("clutter_max_notch_hz", 210.0))
+    max_bins = max(1, int(np.ceil(max_notch / df)))
+
+    # Kiểm tra 2 bin đối xứng kề 0 Hz (≈ ±39 Hz và ±78 Hz)
+    inner_sym = []
+    for k in (1, 2):
+        if zero_idx - k >= 0 and zero_idx + k < n:
+            inner_sym.append(min(float(Pm[zero_idx - k]), float(Pm[zero_idx + k])))
+    if not inner_sym:
+        return 0.0
+    inner_db = 10.0 * np.log10((max(inner_sym) + 1e-30) / (floor + 1e-30))
+    if inner_db < detect_db:
+        return 0.0
+
+    # Quét ra ngoài theo cặp đối xứng để tìm đúng mép đuôi clutter (chặn cả σ_c = 60 Hz)
+    edge_bin = 1
+    for k in range(1, max_bins + 1):
+        if zero_idx - k < 0 or zero_idx + k >= n:
+            break
+        sym_val = min(float(Pm[zero_idx - k]), float(Pm[zero_idx + k]))
+        sym_db = 10.0 * np.log10((sym_val + 1e-30) / (floor + 1e-30))
+        if sym_db >= edge_db:
+            edge_bin = k
+        else:
+            break
+    return float(edge_bin * df)
+
+
+def suppress_clutter(x, fs, adv_cfg, stft_cfg=None):
+    """[0-Adv] Khử clutter động quanh 0 Hz trước khi tìm Doppler thân.
 
     Mặc định trong Baseline (clutter_filter_enabled = false) hàm này KHÔNG được gọi.
     Khi bật clutter_filter_enabled = true trong configs/stft_advanced.json:
-    khung mẫu dùng lọc thông cao Butterworth cắt ở clutter_notch_hz (pha 0, 2 chiều).
-    Người 3 có thể tinh chỉnh clutter_notch_hz hoặc thay bằng MTI / lọc thích nghi tại đây.
+    - Nếu clutter_adaptive = true (mặc định mới): tự kiểm tra xem quanh 0 Hz có vòm clutter
+      đối xứng thật không. Nếu tín hiệu SẠCH (không clutter, vd dữ liệu 50–150 Hz hoặc nhiều
+      điểm phản xạ) → bỏ qua lọc để không cắt nhầm mục tiêu bay ngang |f_body| nhỏ.
+      Nếu CÓ clutter → tự nới tần số cắt fc_notch bám theo bề rộng thực tế của đuôi clutter
+      (lên tới clutter_max_notch_hz) để diệt sạch clutter mạnh mức high (σ_c = 60 Hz).
+    - Nếu clutter_adaptive = false: lọc thông cao Butterworth cố định tại clutter_notch_hz.
     """
-    fc_notch = float(adv_cfg.get("clutter_notch_hz", 120.0))
+    base_notch = float(adv_cfg.get("clutter_notch_hz", 120.0))
     order = int(adv_cfg.get("clutter_notch_order", 4))
-    if fc_notch <= 0.0:
-        return x
+    if base_notch <= 0.0:
+        return x, False
+
+    if adv_cfg.get("clutter_adaptive", False) and stft_cfg is not None:
+        edge_hz = _detect_clutter_edge_hz(x, fs, stft_cfg, adv_cfg)
+        if edge_hz <= 0.0:
+            return x, False
+        margin_hz = float(adv_cfg.get("clutter_notch_margin_hz", 35.0))
+        max_notch = float(adv_cfg.get("clutter_max_notch_hz", 210.0))
+        fc_notch = min(max_notch, max(base_notch, edge_hz + margin_hz))
+    else:
+        fc_notch = base_notch
+
     sos = signal.butter(order, fc_notch, btype="highpass", fs=fs, output="sos")
-    return signal.sosfiltfilt(sos, x.real) + 1j * signal.sosfiltfilt(sos, x.imag)
+    x_clean = signal.sosfiltfilt(sos, x.real) + 1j * signal.sosfiltfilt(sos, x.imag)
+    return x_clean, True
 
 
 def is_clutter_only(x_clean, fs, stft_cfg, adv_cfg):
-    """[0b-Adv | Vùng sửa của Người 3 - High] Kiểm tra mẫu chỉ có clutter (không có mục tiêu).
+    """[0b-Adv] Kiểm tra mẫu chỉ có clutter (không có mục tiêu) sau khi đã lọc clutter.
 
-    Khung mẫu so sánh đỉnh phổ STFT trung bình sau khi lọc clutter với sàn nhiễu (median).
-    Nếu đỉnh vượt sàn nhiễu nhỏ hơn target_peak_margin_db → kết luận không có mục tiêu ('clutter').
+    So sánh đỉnh phổ STFT trung bình với sàn nhiễu ước lượng bằng phân vị 20% (tránh bị
+    median đẩy cao khi phổ UAV rộng). Nếu đỉnh vượt sàn nhiễu nhỏ hơn target_peak_margin_db
+    → kết luận không có mục tiêu ('clutter').
     Trả về (is_clutter: bool, confidence: float).
     """
     _, _, S = baseline_stft(x_clean, fs, stft_cfg)
     Pm = np.mean(np.abs(S) ** 2, axis=1)
-    floor = float(np.median(Pm))
+    floor = float(np.percentile(Pm, 20.0))
     peak = float(np.max(Pm))
     margin_db = 10.0 * np.log10((peak + 1e-30) / (floor + 1e-30))
     thr_db = float(adv_cfg.get("target_peak_margin_db", 8.0))
@@ -105,12 +168,131 @@ def micro_doppler_bandwidth(f, P_mean, k_db, adv_cfg=None):
     return float(fb.max() - fb.min()), float(fb.min()), float(fb.max()), float(floor)
 
 
+def harmonic_gap_comb_score(y, fs, det, adv_cfg):
+    """[4b-Adv] Phát hiện lược vạch phổ điều hòa rotor (thuần DSP) cho mục tiêu tán xạ dồn về gốc lá.
+
+    Giải quyết hạn chế của độ rộng băng STFT (B > T0) khi năng lượng cánh quạt dồn về gần trục quay
+    (vd bộ hard_100pts của nhóm 3B có mũi lá yếu bằng 1/144 gốc lá → băng thông STFT bị co hẹp < T0).
+    Kết hợp 2 thang phân giải phổ trên tín hiệu micro-Doppler y[n]:
+      1) Welch PSD phân giải trung bình (nperseg = 1024, chồng lấp 75% → df ≈ 4.88 Hz):
+         đủ hẹp để tách các vạch hài cách nhau Δ = N_b·f_rot ∈ [100, 300] Hz, đủ rộng để chịu
+         trượt Doppler (chirp) khi bay ngang gần radar, đồng thời giảm mạnh phương sai sàn nhiễu.
+      2) FFT dài 1 s (df ≈ 0.31 Hz): bắt các vạch hài hẹp siêu yếu ở SNR âm.
+    Chống dương tính giả từ chim vỗ 5 Hz (vốn có bờ dốc cánh & đỉnh đổi chiều sin ở ±f_wing):
+      • Đo độ nổi trên CẢ HAI VAI ±[15..38] Hz (loại bờ dốc đơn điệu).
+      • Trừ mức lấp khe trống giữa các vạch hài (k - 0.5)·Δ (tối thiểu 65 Hz).
+      • Giảm điểm riêng cho ứng viên chỉ có hài bậc 1 (Δ < 160 Hz) nếu vùng khe trong [60, 100] Hz
+        đang bị lấp đầy bởi năng lượng cánh chim, và phạt lân cận ±5 Hz trên FFT 1 s.
+    Trả về dict: w_score, w_delta, hr_score, hr_delta.
+    """
+    nperseg = min(int(adv_cfg.get("harmonic_welch_nperseg", 1024)), len(y))
+    noverlap = int(0.75 * nperseg)
+    nfft = max(2048, int(2 ** np.ceil(np.log2(2 * nperseg))))
+    fw, Pw = signal.welch(
+        y, fs=fs, window="hann", nperseg=nperseg, noverlap=noverlap,
+        nfft=nfft, return_onesided=False, detrend=False, scaling="spectrum",
+    )
+    fw = np.fft.fftshift(fw)
+    Pw = np.fft.fftshift(Pw)
+    df = float(fw[1] - fw[0])
+
+    floor_g = float(np.percentile(Pw, 25.0))
+    Lw = 10.0 * np.log10((Pw + 1e-30) / (floor_g + 1e-30))
+
+    # Độ nổi trên cả hai vai trái/phải ±[15..38] Hz
+    w_bins = max(3, int(round(22.0 / df)) | 1)
+    shift_bins = max(2, int(round(26.0 / df)))
+    med_s = ndimage.median_filter(Lw, size=w_bins)
+    left_sh = np.roll(med_s, shift_bins)
+    left_sh[:shift_bins] = med_s[:shift_bins]
+    right_sh = np.roll(med_s, -shift_bins)
+    right_sh[-shift_bins:] = med_s[-shift_bins:]
+    base_2sh = np.maximum(0.0, np.maximum(left_sh, right_sh))
+
+    Lw_pk = ndimage.maximum_filter1d(Lw, size=3)
+    L_prom = Lw_pk - base_2sh
+    val_bins = max(3, int(round(30.0 / df)) | 1)
+    Lw_val = ndimage.median_filter(Lw, size=val_bins)
+
+    lo, hi = det.get("rotor_search_hz", [95.0, 305.0])
+    fmin = float(det.get("rotor_line_fmin_hz", 80.0))
+    cands = np.arange(float(lo), float(hi) + 1e-9, 1.0)
+    ks = np.arange(1, 7, dtype=float)
+    Fp = cands[:, None] * ks[None, :]
+    ok = (Fp >= fmin) & (Fp <= 0.48 * fs)
+    ip = np.clip(np.rint((Fp - fw[0]) / df).astype(np.int64), 0, fw.size - 1)
+    im = np.clip(np.rint((-Fp - fw[0]) / df).astype(np.int64), 0, fw.size - 1)
+
+    # Khe trống giữa các vạch hài (k - 0.5)·Δ (chặn dưới 65 Hz để nằm ngoài bộ lọc thông cao 50 Hz)
+    Fv = np.maximum(65.0, cands[:, None] * (ks[None, :] - 0.5))
+    ivp = np.clip(np.rint((Fv - fw[0]) / df).astype(np.int64), 0, fw.size - 1)
+    ivm = np.clip(np.rint((-Fv - fw[0]) / df).astype(np.int64), 0, fw.size - 1)
+    ep = np.minimum(L_prom[ip], Lw_pk[ip] - np.maximum(0.0, Lw_val[ivp]))
+    em = np.minimum(L_prom[im], Lw_pk[im] - np.maximum(0.0, Lw_val[ivm]))
+
+    dz_w = float(adv_cfg.get("harmonic_welch_deadzone_db", 1.8))
+    vp = np.maximum(0.0, ep - dz_w) * ok
+    vm = np.maximum(0.0, em - dz_w) * ok
+    ev_k = np.minimum(vp, vm) + 0.25 * (vp + vm)
+    ev_k1 = ev_k[:, 0]
+    ev_k2p = np.sum(ev_k[:, 1:], axis=1)
+
+    # Mức lấp năng lượng cánh chim trong khe [60, 100] Hz
+    m_int = (np.abs(fw) >= 60.0) & (np.abs(fw) <= 100.0)
+    int_fill = float(np.mean(np.maximum(0.0, Lw[m_int] - 1.5))) if np.any(m_int) else 0.0
+    bird_damp = np.where((ev_k2p < 1.5) & (cands < 160.0), 0.7 * int_fill, 0.0)
+    score_w = np.maximum(0.0, ev_k1 - bird_damp) + ev_k2p
+    bi_w = int(np.argmax(score_w))
+
+    # Thang 2: FFT dài 1 s (bắt các vạch hài rất hẹp ở SNR âm, có phạt lân cận ±5 Hz của chim)
+    N = y.size
+    nfft_hr = int(2 ** np.ceil(np.log2(2 * N)))
+    P_hr = np.abs(np.fft.fftshift(np.fft.fft(y * np.hanning(N), nfft_hr))) ** 2
+    df_hr = fs / nfft_hr
+    f0_hr = -fs / 2
+    L_hr = 10.0 * np.log10((P_hr + 1e-30) / (float(np.median(P_hr)) + 1e-30))
+    w_hr = max(5, int(round(20.0 / df_hr)) | 1)
+    sh_hr = max(3, int(round(22.0 / df_hr)))
+    med_hr = ndimage.median_filter(L_hr, size=w_hr)
+    l_hr = np.roll(med_hr, sh_hr)
+    l_hr[:sh_hr] = med_hr[:sh_hr]
+    r_hr = np.roll(med_hr, -sh_hr)
+    r_hr[-sh_hr:] = med_hr[-sh_hr:]
+    L_hr_pk = ndimage.maximum_filter1d(L_hr, size=2 * int(round(1.5 / df_hr)) + 1)
+    Lp_hr = L_hr_pk - np.maximum(0.0, np.maximum(l_hr, r_hr))
+
+    c2 = np.arange(float(lo), float(hi) + 1e-9, 0.5)
+    ks2 = np.arange(1, 5, dtype=float)
+    Fp2 = c2[:, None] * ks2[None, :]
+    ok2 = (Fp2 >= fmin) & (Fp2 <= 0.48 * fs)
+    ip2 = np.clip(np.rint((Fp2 - f0_hr) / df_hr).astype(np.int64), 0, nfft_hr - 1)
+    im2 = np.clip(np.rint((-Fp2 - f0_hr) / df_hr).astype(np.int64), 0, nfft_hr - 1)
+    ip2_5 = np.clip(np.rint((Fp2 - 5.0 - f0_hr) / df_hr).astype(np.int64), 0, nfft_hr - 1)
+    im2_5 = np.clip(np.rint((-Fp2 + 5.0 - f0_hr) / df_hr).astype(np.int64), 0, nfft_hr - 1)
+    dz_hr = float(adv_cfg.get("harmonic_fft_deadzone_db", 9.5))
+    vp2 = np.maximum(0.0, Lp_hr[ip2] - np.maximum(dz_hr, 0.7 * Lp_hr[ip2_5] + 4.0)) * ok2
+    vm2 = np.maximum(0.0, Lp_hr[im2] - np.maximum(dz_hr, 0.7 * Lp_hr[im2_5] + 4.0)) * ok2
+    ev2 = np.minimum(vp2, vm2) + 0.15 * (vp2 + vm2)
+    ev2_k1 = ev2[:, 0]
+    ev2_k2p = np.sum(ev2[:, 1:], axis=1)
+    bird_damp2 = np.where((ev2_k2p < 1.5) & (c2 < 160.0), 1.0 * int_fill, 0.0)
+    score_hr = np.maximum(0.0, ev2_k1 - bird_damp2) + ev2_k2p
+    bi_hr = int(np.argmax(score_hr))
+
+    return dict(
+        w_score=float(score_w[bi_w]),
+        w_delta=float(cands[bi_w]),
+        hr_score=float(score_hr[bi_hr]),
+        hr_delta=float(c2[bi_hr]),
+    )
+
+
 # Điểm "giữa 2 vạch" dùng để phạt khi chọn nhầm bội số của khoảng cách vạch thật (xem estimate_rotor_freq)
 _COMB_FRACTIONS = (1 / 4, 1 / 3, 1 / 2, 2 / 3, 3 / 4)
 
 
-def _comb_score(Lm, f0, df, cands, fmin, fmax):
-    """score(Δ) = TB mức phổ tại các vạch ±kΔ − mức 'giữa vạch' lớn nhất, với mọi Δ trong cands.
+def _comb_score(Lm, f0, df, cands, fmin, fmax, pen_weight=1.0):
+    """score(Δ) = TB mức phổ tại các vạch ±kΔ − pen_weight · mức 'giữa vạch' lớn nhất.
 
     Lm  : phổ dB (đã lấy max trong ±w Hz), lưới tần số f = f0 + i·df
     chỉ lấy các điểm fmin ≤ |f| ≤ fmax (bỏ vùng quanh thân bị high-pass làm méo, bỏ ngoài dải micro-Doppler)
@@ -130,9 +312,29 @@ def _comb_score(Lm, f0, df, cands, fmin, fmax):
     for q in _COMB_FRACTIONS:
         m, n = mean_at(np.arange(0, kmax + 1) + q)
         pen = np.where(n > 0, np.maximum(pen, m), pen)
-    score = line - pen
+    score = line - pen_weight * pen
     score[(n_line < 4) | ~np.isfinite(pen)] = -np.inf   # cần ≥ 2 vạch mỗi phía
     return score
+
+
+def _refine_spacing_1s(y, fs, delta0, fmin, n_harm=3):
+    """Tinh chỉnh khoảng cách vạch Δ quanh delta0 (±4 Hz, bước 0.01 Hz) trên FFT dài 1 s (k = 1..n_harm)."""
+    N = y.size
+    nfft = int(2 ** np.ceil(np.log2(2 * N)))
+    P = np.abs(np.fft.fftshift(np.fft.fft(y * np.hanning(N), nfft))) ** 2
+    L = 10.0 * np.log10(P + 1e-12 * P.max() + 1e-300)
+    f0, df = -fs / 2, fs / nfft
+    Lm = ndimage.maximum_filter1d(L, size=2 * int(round(1.0 / df)) + 1)
+    cands = np.arange(max(fmin, delta0 - 4.0), min(0.48 * fs, delta0 + 4.0) + 1e-9, 0.01)
+    ks = np.arange(1, n_harm + 1, dtype=float)
+    F = cands[:, None] * ks[None, :]
+    ok = (F >= fmin) & (F <= 0.48 * fs)
+    ip = np.clip(np.rint((F - f0) / df).astype(np.int64), 0, Lm.size - 1)
+    im = np.clip(np.rint((-F - f0) / df).astype(np.int64), 0, Lm.size - 1)
+    # Ưu tiên hài bậc 1–2 (mạnh nhất khi năng lượng dồn về gốc lá)
+    w = 1.0 / ks[None, :]
+    sc = ((Lm[ip] + Lm[im]) * ok * w).sum(axis=1) / np.maximum((2.0 * ok * w).sum(axis=1), 1e-9)
+    return float(cands[int(np.argmax(sc))])
 
 
 def estimate_rotor_freq(y, fs, f_edge, det):
@@ -161,12 +363,13 @@ def estimate_rotor_freq(y, fs, f_edge, det):
     P = np.abs(np.fft.fftshift(np.fft.fft(y * np.hanning(N), nfft))) ** 2
     L = 10 * np.log10(P + 1e-12 * P.max() + 1e-300)
     f0, df = -fs / 2, fs / nfft                         # lưới tần số sau fftshift (nfft chẵn)
+    pen_weight = float(det.get("comb_penalty_weight", 1.0))
     spacing = None
     for step, w_hz, span in ((0.25, 4.0, None), (0.01, 1.0, 0.3)):
         Lm = ndimage.maximum_filter1d(L, size=2 * int(round(w_hz / df)) + 1)   # vạch lệch ≤ w vẫn bắt được
         c = np.arange(lo, hi + 1e-9, step) if span is None else \
             np.arange(max(lo, spacing - span), min(hi, spacing + span) + 1e-9, step)
-        sc = _comb_score(Lm, f0, df, c, fmin, fmax)
+        sc = _comb_score(Lm, f0, df, c, fmin, fmax, pen_weight=pen_weight)
         if not np.isfinite(sc).any():
             return None, None
         spacing = float(c[int(np.argmax(sc))])
@@ -181,10 +384,12 @@ def detect(x, fs, cfg, keep_maps=False):
     x = x_raw - np.mean(x_raw)                 # bỏ DC (thành phần tĩnh; clutter = 0 nên ~0)
 
     # [0-Adv] Khử clutter động quanh 0 Hz (chỉ chạy khi bật trong configs/stft_advanced.json)
+    clutter_filtered = False
     if adv_cfg.get("clutter_filter_enabled"):
-        x = suppress_clutter(x, fs, adv_cfg)
+        x, clutter_filtered = suppress_clutter(x, fs, adv_cfg, stft_cfg=stft_cfg)
 
-    # [0b-Adv] Phân loại lớp thứ 3 'clutter' (chỉ chạy khi bật trong configs/stft_advanced.json)
+    # [0b-Adv] Phân loại lớp thứ 3 'clutter' (luôn kiểm tra khi bật clutter_class_enabled,
+    # kể cả trường hợp clutter 100% tĩnh đã bị khử sạch ở bước trừ DC, chỉ còn nền AWGN)
     if adv_cfg.get("clutter_class_enabled"):
         clut_flag, clut_conf = is_clutter_only(x, fs, stft_cfg, adv_cfg)
         if clut_flag:
@@ -206,22 +411,47 @@ def detect(x, fs, cfg, keep_maps=False):
     bw, f_lo, f_hi, floor = micro_doppler_bandwidth(f, P_mean, det["bw_threshold_db"], adv_cfg)
 
     T0 = det.get("T0_hz")
+    harm = None
+    if adv_cfg.get("harmonic_comb_enabled"):
+        harm = harmonic_gap_comb_score(y, fs, det, adv_cfg)
+
     if T0 is None:
         pred, conf = None, None
     else:
-        pred = "uav" if bw > T0 else "bird"
+        bw_uav = bw > T0
+        harm_uav = False
+        if harm is not None:
+            w_thr = float(adv_cfg.get("harmonic_welch_threshold", 1.5))
+            hr_thr = float(adv_cfg.get("harmonic_fft_threshold", 1.2))
+            harm_uav = (harm["w_score"] > w_thr) or (harm["hr_score"] > hr_thr)
+
+        pred = "uav" if (bw_uav or harm_uav) else "bird"
         scale = det.get("confidence_scale_hz") or 0.1 * T0
-        conf = float(1.0 / (1.0 + np.exp(-abs(bw - T0) / scale)))
+        if pred == "uav" and not bw_uav and harm is not None:
+            ratio = max(harm["w_score"] / max(w_thr, 1e-6), harm["hr_score"] / max(hr_thr, 1e-6))
+            conf = float(1.0 / (1.0 + np.exp(-(ratio - 1.0) / 0.5)))
+        else:
+            conf = float(1.0 / (1.0 + np.exp(-abs(bw - T0) / scale)))
 
     rotor, spacing = (None, None)
     if pred == "uav" or (pred is None):
         f_edge = max(abs(f_lo), abs(f_hi)) if f_lo is not None else None   # mép dải micro-Doppler
-        rotor, spacing = estimate_rotor_freq(y, fs, f_edge, det)
+        if pred == "uav" and not bw_uav and harm is not None:
+            # UAV băng hẹp (dồn biên độ về gốc lá): tinh chỉnh trực tiếp quanh Δ từ harmonic_gap_comb_score
+            # để tránh bị nhiễu ở dải tần cao kéo lệch sang ước hài Δ/2
+            hr_thr_val = float(adv_cfg.get("harmonic_fft_threshold", 1.2))
+            delta0 = harm["hr_delta"] if harm["hr_score"] > hr_thr_val else harm["w_delta"]
+            spacing = _refine_spacing_1s(y, fs, delta0, float(det["rotor_line_fmin_hz"]))
+            rotor = spacing / int(det["n_blades_per_rotor"])
+        else:
+            rotor, spacing = estimate_rotor_freq(y, fs, f_edge, det)
 
     out = dict(bandwidth_hz=bw, f_lo_hz=f_lo, f_hi_hz=f_hi, noise_floor=floor,
                f_body_hz=f_body, f_body_coarse_hz=f_coarse, predicted_class=pred,
                confidence_score=conf, rotor_freq_hz=rotor if pred == "uav" else None,
-               line_spacing_hz=spacing)
+               line_spacing_hz=spacing,
+               harmonic_welch_score=None if harm is None else harm["w_score"],
+               harmonic_fft_score=None if harm is None else harm["hr_score"])
     if keep_maps:
         fx, tx, Sx = baseline_stft(x_raw - np.mean(x_raw), fs, stft_cfg)
         out.update(f=f, t=t, S_raw=Sx, S_md=Sy, P_mean=P_mean, y_md=y)

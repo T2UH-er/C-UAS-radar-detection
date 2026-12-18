@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.cuas_common import REPO_ROOT, BaselineError, list_signal_csvs, load_sample  # noqa: E402
+from common.cuas_common import REPO_ROOT, BaselineError, list_signal_files, load_sample  # noqa: E402
 
 
 def main(argv=None):
@@ -19,7 +19,7 @@ def main(argv=None):
     ap.add_argument("--gt-dir", default=str(REPO_ROOT / "data" / "tests"))
     a = ap.parse_args(argv)
     bad = 0
-    metas = list_signal_csvs(a.data_dir)
+    metas = list_signal_files(a.data_dir)
     for m in metas:
         try:
             load_sample(m, Path(a.gt_dir) / f"{m.stem}_gt.json")

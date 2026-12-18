@@ -2,23 +2,24 @@ project:
   name: "C-UAS Micro-Doppler Radar Detection"
   group_id: "3C"
   topic: "C-UAS"
-  interface_version: "v1.0"          # Baseline chung 3 nhóm, chốt 2026-11-25
+  interface_version: "v1.1"          # Baseline v1.0 (2026-11-25) + hỗ trợ .npy/manifest.json 100 mẫu (2026-12-18)
 
 runtime:
   language: "Python 3.10+ (numpy, scipy, matplotlib)"
   entrypoint: "src/algorithm/run_detection.py"
-  command: "python src/algorithm/run_detection.py --input <input_csv | input_json> --config configs/stft_hanning_128.json --output <output_json>"
+  command: "python src/algorithm/run_detection.py --input <input_npy | input_csv | input_json> --config configs/stft_advanced.json --output <output_json>"
   max_runtime_seconds: null           # Baseline chưa quy định
 
 data:
-  sampling_rate_hz: 10000             # nhóm 3C đổi từ 100 kHz (Baseline.xlsx) ngày 2026-12-09
-  carrier_frequency_hz: 5.8e9         # Baseline có 2 giá trị (5.8 / 13 GHz); nhóm 3C chọn 5.8 GHz
-  units: "CSV 3 cột t_s [s], I, Q (biên độ tuyến tính, chuẩn hóa) → đọc thành complex64 [1, N]"
+  sampling_rate_hz: 10000             # fs = 10 kHz (I/Q phức → dải Doppler ±5 kHz)
+  carrier_frequency_hz: 5.8e9         # 5.8 GHz (λ ≈ 5.17 cm)
+  units: ".npy complex64 [1, N] (+ manifest.json) hoặc CSV 3 cột t_s [s], I, Q → complex64 [1, N]"
   baseline_generator_command: "python src/data_generator/baseline/generate_baseline.py --split eval"
-  advanced_generator_command: "TODO (Baseline chưa định nghĩa dữ liệu advanced)"
+  advanced_generator_command: "python src/data_generator/advanced/generate_advanced.py --split eval --export-challenge artifacts/challenge_Team-3C"
 
 evaluation:
   command: "python src/evaluator/evaluate.py"
+  advanced_command: "python src/evaluator/run_advanced_experiment.py --config configs/stft_advanced.json"
   primary_metric: "accuracy_pct"
   secondary_metrics: ["roc_auc", "rotor_freq_MAE_hz"]   # ROC–AUC: điểm số = bandwidth B, quét T0
   higher_is_better: true

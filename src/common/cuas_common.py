@@ -40,7 +40,7 @@ SAMPLE_ID_RE = re.compile(r"^STR_\d{8}_\d{3}$")
 SNR_VALID_RANGE_DB = (-10.0, 30.0)
 # fs của dữ liệu nhóm 3C: 10 kHz (đổi ngày 2026-12-09; Baseline.xlsx v1.0 dòng 4 ghi 100 kHz).
 # Chỉ dùng làm giá trị mặc định: fs thật của mỗi mẫu luôn đo từ cột t_s, fs lúc dò T0 ghi ở
-# configs/stft_hanning_128.json › detector.T0_fs_hz.
+# configs/stft_baseline.json › detector.T0_fs_hz.
 DATA_FS_HZ = 10_000.0
 
 
@@ -98,6 +98,83 @@ def save_tensor_csv(path, x, fs: float) -> None:
                fmt=["%.6f", "%.9g", "%.9g"], header=",".join(CSV_COLUMNS), comments="")
 
 
+def save_tensor_npy(path, x) -> None:
+    """Ghi I/Q phức ra .npy chuẩn Baseline/Challenge: dtype=complex64, shape=[1, N]."""
+    arr = np.asarray(x, dtype=np.complex64).reshape(1, -1)
+    np.save(Path(path), arr)
+
+
+def _fs_from_manifest(folder: Path) -> float | None:
+    """Đọc fs_hz (hoặc fs) từ manifest.json nằm cùng thư mục dữ liệu (nếu có)."""
+    mf = folder / "manifest.json"
+    if not mf.exists():
+        return None
+    try:
+        data = load_json(mf)
+        val = data.get("fs_hz", data.get("fs"))
+        if isinstance(val, (int, float)) and val > 0:
+            return float(val)
+    except Exception:
+        return None
+    return None
+
+
+def read_iq_npy(path, fs: float | None = None):
+    """Đọc file .npy → (x, fs_hz): tensor complex64 shape [1, N] = I + jQ.
+
+    Hỗ trợ tự động các dạng lưu phổ biến giữa 3 nhóm:
+      - complex64/complex128 shape (1, N) hoặc (N,)  (chuẩn Baseline/3B/3C)
+      - float32/float64 shape (2, N) hoặc (N, 2)     (2 kênh I, Q tách riêng)
+      - float32/float64 shape (N, 3)                 (3 cột t_s, I, Q)
+    Nếu không truyền fs: ưu tiên đọc từ manifest.json cùng thư mục, mặc định DATA_FS_HZ (10 kHz).
+    """
+    path = Path(path)
+    if path.suffix.lower() != ".npy":
+        raise BaselineError("invalid_tensor_shape", f"chỉ nhận file .npy, nhận được '{path.name}'")
+    try:
+        arr = np.load(path, allow_pickle=False)
+    except Exception as e:
+        raise BaselineError("corrupted_data_nan", f"không đọc được .npy ({e})")
+
+    fs_inferred = None
+    if np.iscomplexobj(arr):
+        if arr.ndim == 1:
+            x = arr[None, :]
+        elif arr.ndim == 2 and arr.shape[0] == 1:
+            x = arr
+        elif arr.ndim == 2 and arr.shape[1] == 1:
+            x = arr.T
+        else:
+            raise BaselineError("invalid_tensor_shape",
+                                f"mảng phức .npy phải có shape [1, N] hoặc [N], nhận được {list(arr.shape)}")
+    else:
+        if arr.ndim == 2 and arr.shape[0] == 2:
+            x = (arr[0] + 1j * arr[1])[None, :]
+        elif arr.ndim == 2 and arr.shape[1] == 2:
+            x = (arr[:, 0] + 1j * arr[:, 1])[None, :]
+        elif arr.ndim == 2 and arr.shape[1] == 3:
+            span = float(arr[-1, 0] - arr[0, 0])
+            if span > 0:
+                fs_inferred = (arr.shape[0] - 1) / span
+            x = (arr[:, 1] + 1j * arr[:, 2])[None, :]
+        else:
+            raise BaselineError("invalid_tensor_shape",
+                                f"mảng thực .npy phải có shape [2, N], [N, 2] hoặc [N, 3], nhận được {list(arr.shape)}")
+
+    n_min = BASELINE_STFT["nperseg"]
+    if x.shape[1] < n_min:
+        raise BaselineError("invalid_tensor_shape",
+                            f".npy phải có ≥ {n_min} mẫu (1 cửa sổ STFT), nhận được {list(x.shape)}")
+    if not np.all(np.isfinite(x)):
+        raise BaselineError("corrupted_data_nan", ".npy chứa NaN/Inf")
+
+    x = x.astype(np.complex64)
+    fs_out = fs if fs is not None else (fs_inferred or _fs_from_manifest(path.parent) or DATA_FS_HZ)
+    if not fs_out > 0:
+        raise BaselineError("out_of_range_parameter", f"fs={fs_out} phải > 0")
+    return x, float(fs_out)
+
+
 def read_iq_csv(path):
     """
     Đọc CSV (t_s, I, Q) → (x, fs_csv): tensor complex64 shape [1, N] = I + jQ và fs đo từ cột t_s.
@@ -141,6 +218,15 @@ def load_tensor_csv(path, fs: float | None = None) -> np.ndarray:
         raise BaselineError("out_of_range_parameter",
                             f"bước thời gian trong CSV ứng với fs = {fs_csv:.0f} Hz, metadata ghi {fs:.0f} Hz")
     return x
+
+
+def load_tensor(path, fs: float | None = None) -> np.ndarray:
+    """Đọc tensor tín hiệu [1, N] từ .npy hoặc .csv."""
+    p = Path(path)
+    if p.suffix.lower() == ".npy":
+        x, _ = read_iq_npy(p, fs=fs)
+        return x
+    return load_tensor_csv(p, fs=fs)
 
 
 # ---------------------------------------------------------------------------
@@ -231,7 +317,7 @@ def validate_sample(meta_path, gt_path=None, check_tensor=True):
     if check_tensor:
         if not tensor_path.exists():
             raise FileNotFoundError(tensor_path)
-        x = load_tensor_csv(tensor_path, float(fs))      # chỉ nhận CSV (t_s, I, Q)
+        x = load_tensor(tensor_path, float(fs))          # nhận cả .npy lẫn .csv
         # --- 2. shape + dtype ---------------------------------------------
         if list(x.shape) != list(meta.get("tensor_shape", [])):
             raise BaselineError("invalid_tensor_shape",
@@ -257,23 +343,24 @@ def _check_gt(gt_path, sid):
         raise BaselineError("out_of_range_parameter", f"snr_db={snr} (nhãn thật) ngoài [-10, 30] dB")
 
 
-def load_sample(input_path, gt_path=None):
+def load_sample(input_path, gt_path=None, fs: float | None = None):
     """
-    Đọc 1 mẫu cho thuật toán. Nhận 2 kiểu đầu vào:
+    Đọc 1 mẫu cho thuật toán. Nhận 3 kiểu đầu vào:
 
-      <id>.csv  (khuyên dùng) : đưa thẳng file tín hiệu 3 cột t_s, I, Q — kể cả file của nhóm khác.
-                 sample_id = tên file, fs = đo từ cột t_s.
-                 Nếu cạnh nó có <id>.json thì đọc thêm để kiểm tra như Baseline (fs, SNR, STFT, shape).
-      <id>.json (đúng lệnh Baseline --input <json>) : metadata, tín hiệu là file .csv nằm cạnh.
+      <id>.npy  (chuẩn Challenge 3 nhóm) : mảng phức complex64 [1, N] = I + jQ;
+                                           fs lấy từ tham số fs / <id>.json / manifest.json / mặc định 10 kHz.
+      <id>.csv  (chuẩn Baseline 3C)      : file tín hiệu 3 cột t_s, I, Q; fs đo từ cột t_s.
+      <id>.json (metadata kiểu Baseline) : metadata trỏ tới file .npy hoặc .csv nằm cạnh.
 
     Trả về (meta, x): meta luôn có 'sample_id', 'fs' (Hz), 'snr_db' (None nếu không có .json).
     """
     p = Path(input_path)
-    if p.suffix.lower() == ".json":
+    suf = p.suffix.lower()
+    if suf == ".json":
         return validate_sample(p, gt_path, check_tensor=True)
-    if p.suffix.lower() != ".csv":
+    if suf not in (".csv", ".npy"):
         raise BaselineError("invalid_tensor_shape",
-                            f"--input phải là file .csv (t_s, I, Q) hoặc .json, nhận được '{p.name}'")
+                            f"--input phải là file .npy, .csv hoặc .json, nhận được '{p.name}'")
     if not p.exists():
         raise FileNotFoundError(p)
     side = p.with_suffix(".json")
@@ -283,15 +370,41 @@ def load_sample(input_path, gt_path=None):
         if target.resolve() != p.resolve():
             raise BaselineError("mismatch_id", f"{side.name} trỏ tới '{meta.get('tensor_file')}', không phải {p.name}")
         return validate_sample(side, gt_path, check_tensor=True)
-    sid = p.stem                                        # chỉ có CSV → kiểm tra những gì CSV có
+    sid = p.stem                                        # chỉ có .npy / .csv
     if gt_path is not None:
         _check_gt(gt_path, sid)
-    x, fs = read_iq_csv(p)
-    meta = {"sample_id": sid, "fs": fs, "snr_db": None, "input": "csv (không có .json đi kèm)"}
+    if suf == ".npy":
+        x, fs_val = read_iq_npy(p, fs=fs)
+        meta = {"sample_id": sid, "fs": fs_val, "snr_db": None, "input": "npy"}
+    else:
+        x, fs_val = read_iq_csv(p)
+        meta = {"sample_id": sid, "fs": fs_val, "snr_db": None, "input": "csv (không có .json đi kèm)"}
     return meta, x
 
 
+def find_signal_file(folder, sample_id: str) -> Path:
+    """Tìm file tín hiệu cho sample_id trong folder (ưu tiên .npy rồi tới .csv)."""
+    folder = Path(folder)
+    for ext in (".npy", ".csv"):
+        cand = folder / f"{sample_id}{ext}"
+        if cand.exists():
+            return cand
+    return folder / f"{sample_id}.npy"
+
+
+def list_signal_files(folder):
+    """Các file tín hiệu (.npy hoặc .csv) trong 1 thư mục (bỏ danh_sach_mau_*.csv; ưu tiên .npy nếu trùng stem)."""
+    folder = Path(folder)
+    by_stem: dict[str, Path] = {}
+    for q in sorted(folder.glob("*.csv")):
+        if not q.name.startswith("danh_sach_mau_"):
+            by_stem[q.stem] = q
+    for q in sorted(folder.glob("*.npy")):
+        by_stem[q.stem] = q
+    return [by_stem[k] for k in sorted(by_stem)]
+
+
 def list_signal_csvs(folder):
-    """Các file tín hiệu .csv trong 1 thư mục (bỏ bảng tóm tắt danh_sach_mau_*.csv)."""
-    return sorted(q for q in Path(folder).glob("*.csv") if not q.name.startswith("danh_sach_mau_"))
+    """Alias tương thích ngược cho list_signal_files (hỗ trợ cả .npy lẫn .csv)."""
+    return list_signal_files(folder)
 

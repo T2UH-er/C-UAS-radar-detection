@@ -1,17 +1,19 @@
 # Data generator
 
-| Thư mục | Nội dung |
+| Thư mục / File | Nội dung |
 |---|---|
-| `baseline/generate_baseline.py` | Sinh I/Q radar CW cho UAV 4 rotor (9 điểm: thân + 8 mũi lá) và chim (5/7/9 điểm) theo Baseline v1.0 (cấu hình `configs/baseline_generator.json`) |
-| `baseline/plot_dataset_overview.py` | Hình tổng quan cả bộ dữ liệu: 1 ô spectrogram / mẫu → `artifacts/figures/fig_dataset_overview.png` |
-| `advanced/` | **Trống** — Baseline chưa định nghĩa mô hình advanced |
+| `baseline/generate_baseline.py` | Sinh I/Q radar CW Baseline v1.0 (`20` mẫu `.csv`, `f_rot ∈ [80, 130] Hz`, 9 điểm UAV / 5–9 điểm chim, `clutter = 0`) theo `configs/baseline_generator.json` |
+| `baseline/plot_dataset_overview.py` | Vẽ hình tổng quan cả bộ dữ liệu (hỗ trợ cả `.csv` lẫn `.npy`): 1 ô spectrogram / mẫu → `artifacts/figures/fig_dataset_overview.png` |
+| `advanced/generate_advanced.py` | Sinh bộ dữ liệu Advanced của Nhóm 3C (`rotor_50_150`, `100` mẫu `.npy` + `manifest.json`, mở rộng `f_rot ∈ [50, 150] Hz`) theo `configs/advanced_generator.json` và xuất gói Challenge (`eval/` + `dap_an/`) |
 
 ```bash
-python src/data_generator/baseline/generate_baseline.py --split eval   # seed 2026, STR_..._001–020 (10 uav + 10 bird)
-python src/data_generator/baseline/generate_baseline.py --split train  # seed 1125, STR_..._501–600
-python src/data_generator/baseline/plot_dataset_overview.py           # hình tổng quan 20 mẫu
+# Baseline v1.0 (CSV)
+python src/data_generator/baseline/generate_baseline.py --split eval   # seed 2026, STR_20261208_001..020
+python src/data_generator/baseline/generate_baseline.py --split train  # seed 1125, STR_20261208_501..600
+python src/data_generator/baseline/plot_dataset_overview.py
+
+# Advanced Nhóm 3C (100 mẫu .npy + manifest.json + gói Challenge)
+python src/data_generator/advanced/generate_advanced.py --split eval --export-challenge artifacts/challenge_Team-3C
 ```
-Đầu ra mỗi mẫu: `<sample_id>.csv` (3 cột t_s, I, Q — đầu vào của thuật toán) + `_gt.json` (nhãn thật + SNR, góc, ...),
-thêm `<sample_id>.json` metadata kiểu Baseline nếu chạy với `--json`,
-kèm bảng tóm tắt `danh_sach_mau_<split>.csv`.
-Mô hình và bảng tham số (cái nào từ Baseline.xlsx v1.0, cái nào là phần bổ sung 3 nhóm chốt 2026-12-08): xem `docs/data-model.md`.
+
+Chi tiết mô hình và bảng tham số xem [docs/data-model.md](../../docs/data-model.md) và [advanced/README.md](advanced/README.md).

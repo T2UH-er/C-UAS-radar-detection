@@ -32,7 +32,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.cuas_common import CLASSES, REPO_ROOT, BaselineError, load_json, load_sample, save_json  # noqa: E402
+from common.cuas_common import (CLASSES, REPO_ROOT, BaselineError,  # noqa: E402
+                                find_signal_file, load_json, load_sample, save_json)
 
 
 def confusion(y_true, y_pred, labels=CLASSES):
@@ -147,7 +148,7 @@ def main(argv=None):
     roc_bw, roc_pos, roc_snr, T0s = [], [], [], []      # cho ROC: B + nhãn thật (chỉ uav/bird)
     for gt_path in sorted(Path(a.gt_dir).glob("STR_*_gt.json")):
         sid = gt_path.name[:-len("_gt.json")]
-        sig_path = Path(a.data_dir) / f"{sid}.csv"            # file tín hiệu (json cùng tên: tùy chọn)
+        sig_path = find_signal_file(a.data_dir, sid)           # tự tìm .npy hoặc .csv
         pred_path = Path(a.pred_dir) / f"{sid}.json"
         try:
             meta, _ = load_sample(sig_path, gt_path)
@@ -163,7 +164,7 @@ def main(argv=None):
             log.append(f"{sid}\t{code}\t{e}")
             continue
         gt = load_json(gt_path)
-        rows.append((f"{sid}.csv", gt["class"], pred["predicted_class"]))
+        rows.append((sig_path.name, gt["class"], pred["predicted_class"]))
         snr = gt.get("snr_db", meta.get("snr_db"))         # SNR nằm trong nhãn thật (hoặc .json nếu có)
         snrs.append(np.nan if snr is None else snr)
         times.append(pred.get("processing_time_ms", np.nan))

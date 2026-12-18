@@ -1,0 +1,12 @@
+{
+  "sample_id": "STR_20261216_164",
+  "predicted_class": "uav",
+  "confidence_score": 0.6016,
+  "estimated_doppler_shift_hz": 189.21,
+  "estimated_rotor_freq_hz": 78.0,
+  "processing_time_ms": 15.95,
+  "micro_doppler_bandwidth_hz": 390.6,
+  "threshold_T0_hz": 1464.8,
+  "harmonic_welch_score": 1.81,
+  "harmonic_fft_score": 0.05
+}
