@@ -3,10 +3,10 @@
   "predicted_class": "uav",
   "confidence_score": 1.0,
   "estimated_doppler_shift_hz": 301.51,
-  "estimated_rotor_freq_hz": 114.48,
-  "processing_time_ms": 20.46,
-  "micro_doppler_bandwidth_hz": 7265.6,
+  "estimated_rotor_freq_hz": 114.49,
+  "processing_time_ms": 57.31,
+  "micro_doppler_bandwidth_hz": 6992.2,
   "threshold_T0_hz": 1464.8,
-  "harmonic_welch_score": 123.69,
-  "harmonic_fft_score": 73.67
+  "harmonic_welch_score": 143.24,
+  "harmonic_fft_score": 91.37
 }

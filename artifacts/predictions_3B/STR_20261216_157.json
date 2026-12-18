@@ -4,9 +4,9 @@
   "confidence_score": 1.0,
   "estimated_doppler_shift_hz": -494.38,
   "estimated_rotor_freq_hz": 111.16,
-  "processing_time_ms": 18.54,
+  "processing_time_ms": 24.75,
   "micro_doppler_bandwidth_hz": 4453.1,
   "threshold_T0_hz": 1464.8,
   "harmonic_welch_score": 127.59,
-  "harmonic_fft_score": 60.18
+  "harmonic_fft_score": 60.16
 }

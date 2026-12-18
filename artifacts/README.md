@@ -25,6 +25,7 @@ Mỗi thư mục trên gồm đủ `predictions/`, `evaluation/` (`results.csv`,
 ## 3. Kết quả test chéo & Gói Challenge
 | Đường dẫn | Vai trò |
 |---|---|
-| `predictions_3B/` | `100` file JSON dự đoán + `predictions_3B.csv` khi chạy `stft_advanced.json` trên `data/3B/eval/` |
-| `evaluation_3B/` | Kết quả chấm chéo trên đáp án chính thức của nhóm 3B (`Acc = 95.0%`, `MAE f_rot = 0.144 Hz`) |
+| `predictions_3B/` | `100` file JSON dự đoán + `predictions_3B.csv` khi chạy `stft_advanced.json` trên bộ nhóm 3B |
+| `evaluation_3B/` | Kết quả chấm chéo trên đáp án chính thức của nhóm 3B (`Acc = 97.0%`, `50/50` chim đúng, `MAE f_rot = 0.144 Hz`) |
+| `predictions_3A/` | `100` file JSON dự đoán + `predictions.csv` (chuẩn nộp 2 cột) khi chạy trên `advanced_dataset.npy` của nhóm 3A (**`Acc = 100.0%`**, `100/100`, `MAE f_rot = 0.339 Hz`) |
 | `challenge_Team-3C/` *(gitignored)* | Gói Challenge Data của nhóm 3C gồm `eval/` (`100 .npy` + `manifest.json` + `README.md`) và `dap_an/` (`dap_an.csv`, `thong_so_that.csv`, `gt/`). Tái tạo bằng `generate_advanced.py --split eval --export-challenge artifacts/challenge_Team-3C`. |

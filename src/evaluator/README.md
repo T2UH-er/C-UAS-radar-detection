@@ -37,7 +37,8 @@ Mỗi mẫu gồm 1 file tín hiệu (`<sample_id>.npy` hoặc `<sample_id>.csv`
 | **Baseline v1.0** (`20` mẫu `.csv`) | `stft_baseline.json` | `20/20` | **100.0%** | `1.00 / 1.00 / 1.00` | `1.00 / 1.00 / 1.00` | `0.034 / 0.039 Hz` | `1.000` | `~42 ms` |
 | **Baseline v1.0** (`20` mẫu `.csv`) | `stft_advanced.json` | `20/20` | **100.0%** | `1.00 / 1.00 / 1.00` | `1.00 / 1.00 / 1.00` | `0.028 / 0.036 Hz` | `1.000` | `~17 ms` |
 | **3C `rotor_50_150`** (`100` mẫu `.npy`) | `stft_baseline.json` | `100/100` | `99.0%` | `1.00 / 0.98 / 0.99` | `0.98 / 1.00 / 0.99` | `4.686 / 32.586 Hz` | `0.990` | `~41 ms` |
-| **3C `rotor_50_150`** (`100` mẫu `.npy`) | `stft_advanced.json` | `100/100` | **100.0%** | `1.00 / 1.00 / 1.00` | `1.00 / 1.00 / 1.00` | **`0.030 / 0.037 Hz`** | **`1.000`** | `~17 ms` |
-| **3B `hard_100pts`** (`100` mẫu `.npy`, đáp án thật 3B) | `stft_advanced.json` | `100/100` | **`95.0%`** | `0.96 / 0.94 / 0.95` | `0.94 / 0.96 / 0.95` | **`0.144 / 0.176 Hz`** (`n=47`) | `0.917` | `~17 ms` |
+| **3C `rotor_50_150`** (`100` mẫu `.npy`) | `stft_advanced.json` | `100/100` | **100.0%** | `1.00 / 1.00 / 1.00` | `1.00 / 1.00 / 1.00` | **`0.031 / 0.037 Hz`** | **`1.000`** | `~49 ms` |
+| **3B `hard_100pts`** (`100` mẫu `.npy`, đáp án thật 3B) | `stft_advanced.json` | `100/100` | **`97.0%`** | `1.00 / 0.94 / 0.97` | `0.94 / 1.00 / 0.97` | **`0.144 / 0.176 Hz`** (`n=47`) | `0.917` | `~21 ms` |
+| **3A `advanced_dataset`** (`100` mẫu clutter AR(1), đáp án thật 3A) | `stft_advanced.json` | `100/100` | **`100.0%`** | `1.00 / 1.00 / 1.00` | `1.00 / 1.00 / 1.00` | **`0.339 / 2.163 Hz`** (`n=50`) | — | `~20 ms` |
 
-*(Ghi chú: với bộ `hard_100pts` của nhóm 3B, `ROC–AUC = 0.917` chỉ phản ánh riêng đặc trưng băng thông `B` ở cột `micro_doppler_bandwidth_hz`; nhờ bổ sung đặc trưng lược vạch phổ điều hòa `harmonic_gap_comb_score()`, độ chính xác thực tế tăng lên **`95.0%`**, vượt trên cả mức trần lý thuyết `92.0%` của riêng `B`.)*
+*(Ghi chú: với bộ `hard_100pts` của nhóm 3B và bộ clutter AR(1) của nhóm 3A, đặc trưng băng thông STFT `B` đơn lẻ bị co hẹp hoặc phình to do đuôi clutter; nhờ dùng đặc trưng lược vạch phổ điều hòa `harmonic_gap_comb_score()` với `harmonic_primary = true`, độ chính xác thực tế đạt **`97.0%`** trên 3B và **`100.0%`** trên 3A — tổng hợp **`317/320` (`99.1%`)** trên cả 4 bộ dữ liệu.)*

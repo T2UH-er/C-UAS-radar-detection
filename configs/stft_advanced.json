@@ -1,5 +1,5 @@
 {
-  "_comment": "Cấu hình thuật toán Advanced tích hợp (Nhóm 3C): giữ nguyên khối 'stft' của Baseline v1.0; tích hợp (1) mở rộng tốc độ quay cánh quạt 50–150 Hz (T0 = 1464.8 Hz, rotor_search_hz = [95, 305] Hz), (2) phòng thủ clutter thích nghi cho nhóm 3A (clutter_adaptive = true), và (3) phát hiện lược vạch phổ điều hòa trừ khe trống (harmonic_comb_enabled = true) để đối phó mô hình 100 điểm dồn về gốc lá của nhóm 3B.",
+  "_comment": "Cấu hình thuật toán Advanced hợp nhất (Nhóm 3C): giữ nguyên khối 'stft' Baseline v1.0; tích hợp (1) mở rộng tốc độ quay 50–150 Hz (T0 = 1464.8 Hz, rotor_search_hz = [95, 305] Hz), (2) lọc clutter đối xứng thích nghi quanh 0 Hz + sàn nhiễu trong dải thông |f| <= 0.40·fs (miễn nhiễm LPF máy thu ±4.4 kHz và đuôi clutter AR(1) nhóm 3A), và (3) lược vạch phổ điều hòa trừ khe trống làm tiêu chí phân loại chính (harmonic_primary = true, đối phó đồng thời AR(1) clutter 3A và 100 điểm gốc lá 3B). Đầu ra chuẩn 2 lớp {uav, bird} (clutter_class_enabled = false).",
   "baseline_version": "v1.0",
   "stft": {
     "window": "Hanning",
@@ -33,15 +33,17 @@
     "clutter_notch_margin_hz": 35.0,
     "clutter_max_notch_hz": 210.0,
     "clutter_notch_order": 4,
-    "clutter_class_enabled": true,
+    "clutter_class_enabled": false,
     "target_peak_margin_db": 8.0,
     "bw_method": "percentile",
     "bw_percentile": 20.0,
+    "passband_floor_ratio": 0.4,
     "harmonic_comb_enabled": true,
+    "harmonic_primary": true,
     "harmonic_welch_nperseg": 1024,
     "harmonic_welch_deadzone_db": 1.8,
-    "harmonic_welch_threshold": 1.5,
+    "harmonic_welch_threshold": 2.0,
     "harmonic_fft_deadzone_db": 9.5,
-    "harmonic_fft_threshold": 1.2
+    "harmonic_fft_threshold": 1.5
   }
 }

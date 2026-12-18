@@ -29,7 +29,6 @@ Kho mã nguồn, dữ liệu, tài liệu kỹ thuật và kết quả kiểm ch
 ├── data/
 │   ├── baseline/                 # 20 mẫu Baseline (.csv)
 │   ├── advanced/rotor_50_150/    # 100 mẫu Advanced nhóm 3C (.npy + manifest.json)
-│   ├── 3B/eval/                  # 100 mẫu thách đấu hard_100pts từ nhóm 3B (.npy + manifest.json)
 │   └── tests/                    # Ground truth (*_gt.json) cho Baseline và Advanced
 ├── reports/                      # Báo cáo kỹ thuật chính thức
 ├── slides/                       # Slide thuyết trình bảo vệ
@@ -54,22 +53,23 @@ Theo phân công giữa 3 nhóm (3A: Clutter, 3B: 100 điểm phản xạ `hard_
 - **Dữ liệu mở rộng 3C (`data/advanced/rotor_50_150/`):** mở rộng gấp đôi dải `f_rot` sang **`[50, 150] Hz`** (`3,000–9,000 RPM`, tổng Doppler cực đại $\approx 4,940\text{ Hz} < 5,000\text{ Hz}$ bám sát trần Nyquist), xuất chuẩn **100 mẫu `.npy`** (`50 uav + 50 bird`, `complex64`, `[1, 10000]`) + `manifest.json`.
 - **Thuật toán Advanced tích hợp ([cuas_detector.py](src/algorithm/cuas_detector.py) & [stft_advanced.json](configs/stft_advanced.json)):**
   1. **Tối ưu dải rộng `50–150 Hz`:** hạ `T0 = 1464.8 Hz`, ước lượng sàn nhiễu phân vị `20%` (`+2.2 dB`), mở vùng quét vạch phổ `fmin = 80 Hz`, `rotor_search_hz = [95, 305] Hz`, hệ số phạt giữa vạch `1.15`.
-  2. **Phòng thủ Clutter thích nghi (cho nhóm 3A):** `_detect_clutter_edge_hz()` kiểm tra tính đối xứng hai phía quanh `0 Hz` để chỉ bật lọc chặn clutter (`suppress_clutter`) khi thực sự có clutter, kèm kiểm tra lớp thứ 3 `is_clutter_only()`.
-  3. **Lược vạch phổ điều hòa trừ khe trống (cho `hard_100pts` của nhóm 3B):** `harmonic_gap_comb_score()` kết hợp Welch PSD (`nperseg = 1024`, $\Delta f = 4.88\text{ Hz}$) và FFT dài 1 s ($\Delta f \approx 0.31\text{ Hz}$) đo độ nổi hai vai & trừ mức lấp khe trống giữa các vạch hài (triệt dương tính giả từ cánh chim vỗ `5 Hz`), kết hợp `_refine_spacing_1s()` để khôi phục `f_rot` khi năng lượng UAV dồn về gốc lá làm băng thông STFT bị co hẹp dưới `T0`.
+  2. **Phòng thủ Clutter thích nghi & Dải thông an toàn (cho nhóm 3A):** `_detect_clutter_edge_hz()` kiểm tra đối xứng hai phía quanh `0 Hz` để chỉ bật lọc chặn clutter (`suppress_clutter`) khi thực sự có clutter; `_passband_ref()` giới hạn ước lượng sàn nhiễu trong dải thông `|f| ≤ 0.40·fs` (`±4.0 kHz`) để miễn nhiễm với vùng suy giảm stopband của bộ lọc thông thấp máy thu (`±4.4 kHz`); đặt `clutter_class_enabled = false` để đầu ra luôn thuộc đúng 2 lớp `{"uav", "bird"}`.
+  3. **Lược vạch phổ điều hòa trừ khe trống làm tiêu chí phân loại chính (`harmonic_primary = true`, đối phó đồng thời 3A & 3B):** `harmonic_gap_comb_score()` kết hợp Welch PSD (`nperseg = 1024`, $\Delta f = 4.88\text{ Hz}$) và FFT dài 1 s ($\Delta f \approx 0.31\text{ Hz}$), đo độ nổi hai vai & trừ mức lấp khe trống giữa các vạch hài (`w_thr = 2.0`, `hr_thr = 1.5`) — vừa miễn nhiễm hoàn toàn với đuôi phổ trơn của clutter AR(1) (3A), vừa khôi phục các UAV dồn biên độ về gốc lá làm co hẹp `B` (3B), kết hợp `_refine_spacing_1s()` để ước lượng `f_rot` băng hẹp.
 
-### 3. Bảng tổng hợp kết quả đo thực tế
+### 3. Bảng tổng hợp kết quả đo thực tế (320 mẫu từ 4 bộ dữ liệu)
 
-| Tập dữ liệu | Cấu hình | Hợp lệ | Accuracy | `uav` F1 | `bird` F1 | `rotor_freq` MAE | `ROC–AUC` (theo `B`) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Baseline v1.0** (`20` mẫu `.csv`) | `stft_baseline.json` | `20/20` | **100.0%** | `1.000` | `1.000` | `0.034 Hz` | `1.000` |
-| **Baseline v1.0** (`20` mẫu `.csv`) | `stft_advanced.json` | `20/20` | **100.0%** | `1.000` | `1.000` | `0.028 Hz` | `1.000` |
-| **3C `rotor_50_150`** (`100` mẫu `.npy`) | `stft_baseline.json` | `100/100` | `99.0%` | `0.990` | `0.990` | `4.686 Hz` *(RMSE `32.59`)* | `0.990` |
-| **3C `rotor_50_150`** (`100` mẫu `.npy`) | `stft_advanced.json` | `100/100` | **100.0%** | `1.000` | `1.000` | **`0.030 Hz`** *(RMSE `0.037`)* | **`1.000`** |
-| **3B `hard_100pts`** (`100` mẫu `.npy`, chấm trên đáp án thật 3B) | `stft_baseline.json` | `100/100` | `58.0%` | `0.276` | `0.704` | — | `0.917` |
-| **3B `hard_100pts`** (`100` mẫu `.npy`, chấm trên đáp án thật 3B) | `stft_advanced.json` *(cũ, chỉ `B`)* | `100/100` | `80.0%` | `0.750` | `0.833` | — | `0.917` |
-| **3B `hard_100pts`** (`100` mẫu `.npy`, chấm trên đáp án thật 3B) | **`stft_advanced.json` *(mới, có lược hài)*** | `100/100` | **`95.0%`** (`47/50` UAV, `48/50` chim) | **`0.949`** | **`0.950`** | **`0.144 Hz`** (`n=47`) | — |
+| Tập dữ liệu | Cấu hình | Hợp lệ | Accuracy | `uav` F1 | `bird` F1 | `rotor_freq` MAE | Ghi chú |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Baseline v1.0** (`20` mẫu `.csv`) | `stft_baseline.json` | `20/20` | **100.0%** | `1.000` | `1.000` | `0.034 Hz` | `ROC–AUC = 1.000` |
+| **Baseline v1.0** (`20` mẫu `.csv`) | `stft_advanced.json` | `20/20` | **100.0%** | `1.000` | `1.000` | `0.028 Hz` | `20/20` (`0` lỗi) |
+| **3C `rotor_50_150`** (`100` mẫu `.npy`) | `stft_baseline.json` | `100/100` | `99.0%` | `0.990` | `0.990` | `4.686 Hz` | `RMSE 32.59 Hz`, `AUC 0.990` |
+| **3C `rotor_50_150`** (`100` mẫu `.npy`) | `stft_advanced.json` | `100/100` | **100.0%** | `1.000` | `1.000` | **`0.031 Hz`** | `RMSE 0.037 Hz`, `AUC 1.000` |
+| **3B `hard_100pts`** (`100` mẫu `.npy`, đáp án thật) | `stft_baseline.json` | `100/100` | `58.0%` | `0.276` | `0.704` | — | Chỉ bắt `8/50` UAV do dồn gốc lá |
+| **3B `hard_100pts`** (`100` mẫu `.npy`, đáp án thật) | **`stft_advanced.json`** | `100/100` | **`97.0%`** | **`0.969`** | **`0.971`** | **`0.144 Hz`** | `47/50` UAV (`P=1.000`), **`50/50` chim** |
+| **3A `advanced_dataset`** (`100` mẫu clutter AR(1), đáp án thật) | `stft_baseline.json` | `100/100` | `85.0%` | `0.862` | `0.835` | `8.414 Hz` | `clutter high` tụt xuống `62.5%` |
+| **3A `advanced_dataset`** (`100` mẫu clutter AR(1), đáp án thật) | **`stft_advanced.json`** | `100/100` | **`100.0%`** | **`1.000`** | **`1.000`** | **`0.339 Hz`** | **`none 24/24`, `low 26/26`, `med 26/26`, `high 24/24`** |
 
-*(Thử nghiệm bổ sung trên bộ giả lập Clutter 3 lớp `SCR ∈ [-8, +5] dB`, `n = 140` mẫu: đạt `98.6%` Accuracy với `0` mẫu bị nhầm `clutter` trên các tập sạch Baseline / 3C / 3B.)*
+**Tổng hợp 4 bộ dữ liệu thực tế (`320` mẫu):** **`317/320` (`99.1%`)**, đạt **`160/160` (`100.0%`) trên lớp chim (`0` dương tính giả)**!
 
 ---
 
@@ -166,21 +166,25 @@ python src/data_generator/advanced/generate_advanced.py --split eval --export-ch
 
 ### 5. Chạy test chéo trên Challenge Data của các nhóm khác (3B, 3A)
 ```bash
-# Chạy 100 mẫu .npy của nhóm 3B (tự đọc fs = 10 kHz từ data/3B/eval/manifest.json)
+# Chạy 100 mẫu .npy của nhóm 3B (tự đọc fs = 10 kHz từ manifest.json)
 # → xuất 100 file JSON + bảng tổng hợp predictions_3B.csv
-python src/algorithm/run_batch.py --data-dir data/3B/eval --config configs/stft_advanced.json \
+python src/algorithm/run_batch.py --data-dir ../3B/eval --config configs/stft_advanced.json \
        --out-dir artifacts/predictions_3B --summary-csv artifacts/predictions_3B/predictions_3B.csv
 
 # Chấm điểm khi đã có thư mục đáp án gt/ của nhóm 3B
-python src/evaluator/evaluate.py --data-dir data/3B/eval --gt-dir <thu_muc_dap_an_3B>/gt \
+python src/evaluator/evaluate.py --data-dir ../3B/eval --gt-dir ../Team-3B_hard_100pts_dap_an/gt \
        --pred-dir artifacts/predictions_3B --out-dir artifacts/evaluation_3B
 
-# Chạy trên dữ liệu nhóm 3A (thêm --fs 10000 nếu thư mục .npy không có manifest.json)
+# Chạy trên dữ liệu nhóm 3A đóng gói trong 1 file structured .npy (xuất chuẩn 2 cột predictions.csv)
+python src/algorithm/run_batch.py --data-dir ../advanced_dataset/advanced_dataset.npy --config configs/stft_advanced.json \
+       --out-dir artifacts/predictions_3A --summary-csv artifacts/predictions_3A/predictions.csv --submission-only
+
+# Hoặc chạy thư mục .npy trần không có manifest.json (truyền rõ --fs):
 python src/algorithm/run_batch.py --data-dir data/3A/eval --fs 10000 --config configs/stft_advanced.json \
-       --out-dir artifacts/predictions_3A --summary-csv artifacts/predictions_3A/predictions_3A.csv
+       --out-dir artifacts/predictions_3A --summary-csv artifacts/predictions_3A/predictions.csv
 
 # Chạy kiểm tra 1 mẫu .npy đơn lẻ
-python src/algorithm/run_detection.py --input data/3B/eval/STR_20261216_101.npy \
+python src/algorithm/run_detection.py --input ../3B/eval/STR_20261216_101.npy \
        --config configs/stft_advanced.json --output artifacts/predictions_3B/STR_20261216_101.json
 ```
 

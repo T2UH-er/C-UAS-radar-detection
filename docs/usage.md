@@ -37,15 +37,19 @@ python src/evaluator/run_advanced_experiment.py --config configs/stft_advanced.j
 ## 4. Chạy test chéo trên dữ liệu Challenge của các nhóm khác (3B, 3A)
 
 ```bash
-# Nhóm 3B (100 mẫu .npy, tự đọc fs = 10 kHz từ data/3B/eval/manifest.json)
-python src/algorithm/run_batch.py --data-dir data/3B/eval --config configs/stft_advanced.json \
+# Nhóm 3B (100 mẫu .npy, tự đọc fs = 10 kHz từ manifest.json)
+python src/algorithm/run_batch.py --data-dir ../3B/eval --config configs/stft_advanced.json \
        --out-dir artifacts/predictions_3B --summary-csv artifacts/predictions_3B/predictions_3B.csv
 
 # Chấm điểm khi có thư mục đáp án gt/
-python src/evaluator/evaluate.py --data-dir data/3B/eval --gt-dir <thu_muc_dap_an>/gt \
+python src/evaluator/evaluate.py --data-dir ../3B/eval --gt-dir ../Team-3B_hard_100pts_dap_an/gt \
        --pred-dir artifacts/predictions_3B --out-dir artifacts/evaluation_3B
 
-# Nhóm 3A (thêm --fs 10000 nếu thư mục .npy không có manifest.json)
+# Nhóm 3A (file structured .npy đóng gói 100 mẫu, xuất chuẩn 2 cột sample_id,predicted_class)
+python src/algorithm/run_batch.py --data-dir ../advanced_dataset/advanced_dataset.npy --config configs/stft_advanced.json \
+       --out-dir artifacts/predictions_3A --summary-csv artifacts/predictions_3A/predictions.csv --submission-only
+
+# Hoặc thư mục .npy lẻ không có manifest.json (truyền rõ --fs):
 python src/algorithm/run_batch.py --data-dir data/3A/eval --fs 10000 --config configs/stft_advanced.json \
-       --out-dir artifacts/predictions_3A --summary-csv artifacts/predictions_3A/predictions_3A.csv
+       --out-dir artifacts/predictions_3A --summary-csv artifacts/predictions_3A/predictions.csv
 ```

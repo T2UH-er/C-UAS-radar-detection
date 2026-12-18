@@ -46,10 +46,10 @@
       ]
     ]
   },
-  "rotor_freq_MAE_hz": 0.029588861069007776,
-  "rotor_freq_RMSE_hz": 0.036959220433281884,
+  "rotor_freq_MAE_hz": 0.030765861941315364,
+  "rotor_freq_RMSE_hz": 0.03743951509339076,
   "rotor_freq_n": 50,
-  "time_avg_ms": 17.2213,
+  "time_avg_ms": 49.08920000000001,
   "roc": {
     "score": "micro_doppler_bandwidth_hz",
     "positive_class": "uav",

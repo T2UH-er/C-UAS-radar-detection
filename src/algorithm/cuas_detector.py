@@ -29,6 +29,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.cuas_common import baseline_stft  # noqa: E402
 
 
+def _passband_ref(f, arr, fs, adv_cfg):
+    """Lọc dải thông |f| <= passband_floor_ratio * fs khi ước lượng sàn nhiễu (tránh stopband LPF máy thu)."""
+    ratio = (adv_cfg or {}).get("passband_floor_ratio")
+    if ratio is None:
+        return arr
+    m = np.abs(f) <= float(ratio) * fs
+    return arr[m] if np.any(m) else arr
+
+
 def _detect_clutter_edge_hz(x, fs, stft_cfg, adv_cfg):
     """Ước lượng tự động bề rộng 1 phía của vòm clutter đối xứng quanh 0 Hz.
 
@@ -40,7 +49,7 @@ def _detect_clutter_edge_hz(x, fs, stft_cfg, adv_cfg):
     """
     f, _, S = baseline_stft(x, fs, stft_cfg)
     Pm = np.mean(np.abs(S) ** 2, axis=1)
-    floor = float(np.percentile(Pm, 20.0))
+    floor = float(np.percentile(_passband_ref(f, Pm, fs, adv_cfg), 20.0))
     n = len(f)
     zero_idx = int(np.argmin(np.abs(f)))
     df = float(f[1] - f[0])
@@ -115,9 +124,9 @@ def is_clutter_only(x_clean, fs, stft_cfg, adv_cfg):
     → kết luận không có mục tiêu ('clutter').
     Trả về (is_clutter: bool, confidence: float).
     """
-    _, _, S = baseline_stft(x_clean, fs, stft_cfg)
+    f, _, S = baseline_stft(x_clean, fs, stft_cfg)
     Pm = np.mean(np.abs(S) ** 2, axis=1)
-    floor = float(np.percentile(Pm, 20.0))
+    floor = float(np.percentile(_passband_ref(f, Pm, fs, adv_cfg), 20.0))
     peak = float(np.max(Pm))
     margin_db = 10.0 * np.log10((peak + 1e-30) / (floor + 1e-30))
     thr_db = float(adv_cfg.get("target_peak_margin_db", 8.0))
@@ -149,19 +158,23 @@ def extract_micro_doppler(x, fs, f_body, det):
     return signal.sosfiltfilt(sos, xb.real) + 1j * signal.sosfiltfilt(sos, xb.imag)
 
 
-def micro_doppler_bandwidth(f, P_mean, k_db, adv_cfg=None):
+def micro_doppler_bandwidth(f, P_mean, k_db, adv_cfg=None, fs=None):
     """[4 | Vùng sửa của Người 2 - Med] B = f_max − f_min của các bin vượt sàn nhiễu k dB.
 
     Mặc định Baseline dùng sàn nhiễu = median(P_mean).
-    Người 2 có thể thử bw_method = 'percentile' (vd phân vị 20%) hoặc lọc ngoại lai trong configs/stft_advanced.json.
+    Khi bật passband_floor_ratio trong configs/stft_advanced.json, sàn nhiễu chỉ tính trong dải thông
+    |f| <= ratio * fs để tránh vùng stopband suy giảm của bộ lọc thông thấp máy thu (vd ±4.4 kHz).
     """
+    P_ref = _passband_ref(f, P_mean, fs, adv_cfg) if fs is not None else P_mean
     method = (adv_cfg or {}).get("bw_method", "median")
     if method == "percentile":
         q = float((adv_cfg or {}).get("bw_percentile", 20.0))
-        floor = float(np.percentile(P_mean, q))
+        floor = float(np.percentile(P_ref, q))
     else:
-        floor = float(np.median(P_mean))
+        floor = float(np.median(P_ref))
     mask = P_mean > floor * 10 ** (k_db / 10)
+    if (adv_cfg or {}).get("passband_floor_ratio") is not None and fs is not None:
+        mask = mask & (np.abs(f) <= min(0.45, float(adv_cfg["passband_floor_ratio"]) + 0.05) * fs)
     if not np.any(mask):
         return 0.0, None, None, floor
     fb = f[mask]
@@ -196,7 +209,7 @@ def harmonic_gap_comb_score(y, fs, det, adv_cfg):
     Pw = np.fft.fftshift(Pw)
     df = float(fw[1] - fw[0])
 
-    floor_g = float(np.percentile(Pw, 25.0))
+    floor_g = float(np.percentile(_passband_ref(fw, Pw, fs, adv_cfg), 25.0))
     Lw = 10.0 * np.log10((Pw + 1e-30) / (floor_g + 1e-30))
 
     # Độ nổi trên cả hai vai trái/phải ±[15..38] Hz
@@ -250,7 +263,8 @@ def harmonic_gap_comb_score(y, fs, det, adv_cfg):
     P_hr = np.abs(np.fft.fftshift(np.fft.fft(y * np.hanning(N), nfft_hr))) ** 2
     df_hr = fs / nfft_hr
     f0_hr = -fs / 2
-    L_hr = 10.0 * np.log10((P_hr + 1e-30) / (float(np.median(P_hr)) + 1e-30))
+    fy_hr = f0_hr + np.arange(nfft_hr) * df_hr
+    L_hr = 10.0 * np.log10((P_hr + 1e-30) / (float(np.median(_passband_ref(fy_hr, P_hr, fs, adv_cfg))) + 1e-30))
     w_hr = max(5, int(round(20.0 / df_hr)) | 1)
     sh_hr = max(3, int(round(22.0 / df_hr)))
     med_hr = ndimage.median_filter(L_hr, size=w_hr)
@@ -408,7 +422,7 @@ def detect(x, fs, cfg, keep_maps=False):
     y = extract_micro_doppler(x, fs, f_body, det)
     f, t, Sy = baseline_stft(y, fs, stft_cfg)
     P_mean = np.mean(np.abs(Sy) ** 2, axis=1)
-    bw, f_lo, f_hi, floor = micro_doppler_bandwidth(f, P_mean, det["bw_threshold_db"], adv_cfg)
+    bw, f_lo, f_hi, floor = micro_doppler_bandwidth(f, P_mean, det["bw_threshold_db"], adv_cfg, fs=fs)
 
     T0 = det.get("T0_hz")
     harm = None
@@ -420,18 +434,25 @@ def detect(x, fs, cfg, keep_maps=False):
     else:
         bw_uav = bw > T0
         harm_uav = False
+        w_thr = float(adv_cfg.get("harmonic_welch_threshold", 2.0))
+        hr_thr = float(adv_cfg.get("harmonic_fft_threshold", 1.5))
         if harm is not None:
-            w_thr = float(adv_cfg.get("harmonic_welch_threshold", 1.5))
-            hr_thr = float(adv_cfg.get("harmonic_fft_threshold", 1.2))
             harm_uav = (harm["w_score"] > w_thr) or (harm["hr_score"] > hr_thr)
 
-        pred = "uav" if (bw_uav or harm_uav) else "bird"
-        scale = det.get("confidence_scale_hz") or 0.1 * T0
-        if pred == "uav" and not bw_uav and harm is not None:
+        # Khi bật harmonic_primary: quyết định theo đặc trưng lược vạch hài (miễn nhiễm cả đuôi clutter AR(1)
+        # trơn kéo phình B của nhóm 3A lẫn tán xạ gốc lá co hẹp B của nhóm 3B).
+        if harm is not None and adv_cfg.get("harmonic_primary", False):
+            pred = "uav" if harm_uav else "bird"
             ratio = max(harm["w_score"] / max(w_thr, 1e-6), harm["hr_score"] / max(hr_thr, 1e-6))
-            conf = float(1.0 / (1.0 + np.exp(-(ratio - 1.0) / 0.5)))
+            conf = float(1.0 / (1.0 + np.exp(-abs(ratio - 1.0) / 0.35)))
         else:
-            conf = float(1.0 / (1.0 + np.exp(-abs(bw - T0) / scale)))
+            pred = "uav" if (bw_uav or harm_uav) else "bird"
+            scale = det.get("confidence_scale_hz") or 0.1 * T0
+            if pred == "uav" and not bw_uav and harm is not None:
+                ratio = max(harm["w_score"] / max(w_thr, 1e-6), harm["hr_score"] / max(hr_thr, 1e-6))
+                conf = float(1.0 / (1.0 + np.exp(-(ratio - 1.0) / 0.5)))
+            else:
+                conf = float(1.0 / (1.0 + np.exp(-abs(bw - T0) / scale)))
 
     rotor, spacing = (None, None)
     if pred == "uav" or (pred is None):
@@ -439,12 +460,15 @@ def detect(x, fs, cfg, keep_maps=False):
         if pred == "uav" and not bw_uav and harm is not None:
             # UAV băng hẹp (dồn biên độ về gốc lá): tinh chỉnh trực tiếp quanh Δ từ harmonic_gap_comb_score
             # để tránh bị nhiễu ở dải tần cao kéo lệch sang ước hài Δ/2
-            hr_thr_val = float(adv_cfg.get("harmonic_fft_threshold", 1.2))
-            delta0 = harm["hr_delta"] if harm["hr_score"] > hr_thr_val else harm["w_delta"]
+            delta0 = harm["hr_delta"] if harm["hr_score"] > hr_thr else harm["w_delta"]
             spacing = _refine_spacing_1s(y, fs, delta0, float(det["rotor_line_fmin_hz"]))
             rotor = spacing / int(det["n_blades_per_rotor"])
         else:
             rotor, spacing = estimate_rotor_freq(y, fs, f_edge, det)
+            if rotor is None and harm is not None:
+                delta0 = harm["hr_delta"] if harm["hr_score"] > hr_thr else harm["w_delta"]
+                spacing = _refine_spacing_1s(y, fs, delta0, float(det["rotor_line_fmin_hz"]))
+                rotor = spacing / int(det["n_blades_per_rotor"])
 
     out = dict(bandwidth_hz=bw, f_lo_hz=f_lo, f_hi_hz=f_hi, noise_floor=floor,
                f_body_hz=f_body, f_body_coarse_hz=f_coarse, predicted_class=pred,

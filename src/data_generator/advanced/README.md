@@ -41,11 +41,11 @@ Kết quả tại `artifacts/challenge_Team-3C/`:
 
 ### 4. Chạy test chéo trên Challenge Data của nhóm 3B & 3A
 ```powershell
-# Nhóm 3B (100 mẫu .npy + manifest.json → đạt 95.0%, MAE f_rot = 0.144 Hz trên đáp án thật 3B)
-python src/algorithm/run_batch.py --data-dir data/3B/eval --config configs/stft_advanced.json `
+# Nhóm 3B (100 mẫu .npy + manifest.json → đạt 97.0%, 50/50 chim đúng, MAE f_rot = 0.144 Hz)
+python src/algorithm/run_batch.py --data-dir ..\3B\eval --config configs/stft_advanced.json `
        --out-dir artifacts/predictions_3B --summary-csv artifacts/predictions_3B/predictions_3B.csv
 
-# Nhóm 3A (thêm --fs 10000 nếu thư mục .npy không có manifest.json)
-python src/algorithm/run_batch.py --data-dir data/3A/eval --fs 10000 --config configs/stft_advanced.json `
-       --out-dir artifacts/predictions_3A --summary-csv artifacts/predictions_3A/predictions_3A.csv
+# Nhóm 3A (file structured .npy đóng gói 100 mẫu clutter AR(1) → đạt 100.0%, MAE f_rot = 0.339 Hz)
+python src/algorithm/run_batch.py --data-dir ..\advanced_dataset\advanced_dataset.npy --config configs/stft_advanced.json `
+       --out-dir artifacts/predictions_3A --summary-csv artifacts/predictions_3A/predictions.csv --submission-only
 ```
