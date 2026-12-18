@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>C-UAS Micro-Doppler Radar Detection — Team 3C (HUST DSP)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#overview" class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9" opacity="0.35"/>
+            <circle cx="12" cy="12" r="5" opacity="0.65"/>
+            <path d="M12 12 L19 5"/>
+            <circle cx="12" cy="12" r="1.5" fill="currentColor"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <strong data-i18n="brand_title">C-UAS Micro-Doppler Radar</strong>
+          <span data-i18n="brand_sub">Nhóm 3C · HUST DSP Project</span>
+        </div>
+      </a>
+
+      <nav class="nav-tabs" aria-label="Main navigation">
+        <button class="nav-tab active" data-tab="overview" data-i18n="nav_overview">Tổng quan & DSP</button>
+        <button class="nav-tab" data-tab="demo" data-i18n="nav_demo">Live Demo & Validator</button>
+        <button class="nav-tab" data-tab="simulator" data-i18n="nav_simulator">Mô phỏng Radar</button>
+        <button class="nav-tab" data-tab="results" data-i18n="nav_results">Kết quả & ROC–AUC</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="seg-toggle" role="group" aria-label="Language">
+          <button id="lang-vi-btn" class="active">VI</button>
+          <button id="lang-en-btn">EN</button>
+        </div>
+        <div class="seg-toggle" role="group" aria-label="Theme">
+          <button id="theme-dark-btn" class="active" data-i18n="theme_dark">Tối</button>
+          <button id="theme-light-btn" data-i18n="theme_light">Sáng (Máy chiếu)</button>
+        </div>
+        <a class="gh-btn" href="https://github.com/T2UH-er/C-UAS-radar-detection" target="_blank" rel="noopener">
+          <span data-i18n="github_repo">GitHub</span> ↗
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="boot-error" class="boot-error hidden"></div>
+
+    <!-- ================================================================== -->
+    <!-- TAB 1: OVERVIEW & DSP ARCHITECTURE                                 -->
+    <!-- ================================================================== -->
+    <section id="tab-overview" class="tab-view">
+      <div class="hero">
+        <div class="hero-badge" data-i18n="hero_badge">100% Thuần DSP · Chạy trực tiếp trên trình duyệt</div>
+        <h1 data-i18n="hero_title">Phát hiện & Phân loại UAV bằng Radar CW Micro-Doppler</h1>
+        <p class="hero-desc" data-i18n="hero_desc"></p>
+        <div class="hero-actions">
+          <button id="hero-go-demo" class="btn btn-primary" data-i18n="hero_btn_demo">Mở Live Demo</button>
+          <button id="hero-go-sim" class="btn" data-i18n="hero_btn_sim">Chạy Mô phỏng Radar</button>
+          <button id="hero-go-results" class="btn" data-i18n="hero_btn_results">Xem Bảng So sánh & ROC–AUC</button>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label" data-i18n="kpi_base_label">Baseline & 3C (50–150 Hz)</div>
+            <div class="kpi-val mono ok-txt">100.0%</div>
+            <div class="kpi-sub" data-i18n="kpi_base_sub"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label" data-i18n="kpi_mae_label">Rotor f_rot MAE</div>
+            <div class="kpi-val mono" style="color:var(--accent)">0.030 Hz</div>
+            <div class="kpi-sub" data-i18n="kpi_mae_sub"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label" data-i18n="kpi_3b_label">Cross-Team 3B</div>
+            <div class="kpi-val mono" style="color:var(--clutter)">95.0%</div>
+            <div class="kpi-sub" data-i18n="kpi_3b_sub"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label" data-i18n="kpi_speed_label">Browser DSP</div>
+            <div class="kpi-val mono">~15 ms</div>
+            <div class="kpi-sub" data-i18n="kpi_speed_sub"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive 6-Stage DSP Pipeline -->
+      <div class="card">
+        <div class="sec-head">
+          <h2 data-i18n="sec_pipeline_title"></h2>
+          <p data-i18n="sec_pipeline_sub"></p>
+        </div>
+        <div id="pipeline-steps" class="pipeline-steps"></div>
+        <div id="pipeline-detail" class="pipe-detail"></div>
+      </div>
+
+      <!-- Nyquist Frequency Budget -->
+      <div class="card">
+        <div class="sec-head">
+          <h2 data-i18n="sec_nyquist_title"></h2>
+          <p data-i18n="sec_nyquist_sub"></p>
+        </div>
+        <div class="nyq-bars">
+          <div class="nyq-row">
+            <span data-i18n="nyq_body_label"></span>
+            <div class="nyq-track"><div class="nyq-fill body" style="width:11.6%"></div><div class="nyq-limit-line"></div></div>
+            <strong class="mono">578 Hz</strong>
+          </div>
+          <div class="nyq-row">
+            <span data-i18n="nyq_bird_label"></span>
+            <div class="nyq-track"><div class="nyq-fill bird" style="width:7.6%"></div><div class="nyq-limit-line"></div></div>
+            <strong class="mono">≤ 382 Hz</strong>
+          </div>
+          <div class="nyq-row">
+            <span data-i18n="nyq_rotor_base_label"></span>
+            <div class="nyq-track"><div class="nyq-fill base" style="width:87.1%"></div><div class="nyq-limit-line"></div></div>
+            <strong class="mono">4,356 Hz</strong>
+          </div>
+          <div class="nyq-row">
+            <span data-i18n="nyq_rotor_adv_label"></span>
+            <div class="nyq-track"><div class="nyq-fill adv" style="width:98.8%"></div><div class="nyq-limit-line"></div></div>
+            <strong class="mono">4,938 Hz</strong>
+          </div>
+        </div>
+        <div class="nyq-note" data-i18n="nyq_margin_note"></div>
+      </div>
+
+      <!-- Parameters Spec -->
+      <div class="card">
+        <div class="sec-head">
+          <h2 data-i18n="sec_params_title"></h2>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Parameter</th>
+                <th>Baseline v1.0 (stft_baseline.json)</th>
+                <th>Advanced Integrated (stft_advanced.json)</th>
+              </tr>
+            </thead>
+            <tbody id="params-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Defense FAQ -->
+      <div class="card">
+        <div class="sec-head">
+          <h2 data-i18n="sec_faq_title"></h2>
+          <p data-i18n="sec_faq_sub"></p>
+        </div>
+        <div id="faq-list" class="faq-list"></div>
+      </div>
+
+      <!-- Team 3C & Reproducibility -->
+      <div class="two-col-grid">
+        <div class="card">
+          <div class="sec-head">
+            <h2 data-i18n="sec_team_title"></h2>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th data-i18n="team_col_name"></th>
+                  <th data-i18n="team_col_id"></th>
+                  <th data-i18n="team_col_role"></th>
+                  <th data-i18n="team_col_gh"></th>
+                </tr>
+              </thead>
+              <tbody id="team-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="sec-head">
+            <h3 data-i18n="challenge_card_title"></h3>
+            <p data-i18n="challenge_card_desc"></p>
+          </div>
+          <div class="cmd-box"># 1. Reproduce Baseline + Advanced 3C
+python src/evaluator/evaluate.py
+python src/evaluator/run_advanced_experiment.py \
+  --config configs/stft_advanced.json
+
+# 2. Rebuild web data & verify 1:1 parity
+python src/web/build_static_data.py
+python src/web/verify_dsp_parity.py
+
+# 3. Local web preview
+python -m http.server -d web 8080</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 2: LIVE DEMO & VALIDATOR                                       -->
+    <!-- ================================================================== -->
+    <section id="tab-demo" class="tab-view hidden">
+      <div class="card">
+        <div class="sec-head">
+          <h2 data-i18n="demo_title"></h2>
+          <p data-i18n="demo_sub"></p>
+        </div>
+
+        <div class="small muted" style="margin-bottom:6px" data-i18n="demo_featured"></div>
+        <div id="demo-featured-cases" class="case-strip"></div>
+
+        <div class="source-bar">
+          <div class="seg-toggle">
+            <button id="demo-src-dataset" class="active" data-i18n="demo_source_dataset"></button>
+            <button id="demo-src-upload" data-i18n="demo_source_upload"></button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button id="demo-dl-csv" class="btn btn-sm" data-i18n="demo_dl_csv"></button>
+            <button id="demo-dl-json" class="btn btn-sm" data-i18n="demo_dl_json"></button>
+          </div>
+        </div>
+
+        <!-- Dataset Picker -->
+        <div id="demo-dataset-pane" class="controls-row">
+          <div class="field grow">
+            <label for="demo-ds-select" data-i18n="demo_dataset_label"></label>
+            <select id="demo-ds-select"></select>
+          </div>
+          <div class="field">
+            <label for="demo-class-filter" data-i18n="demo_filter_class"></label>
+            <select id="demo-class-filter">
+              <option value="all" data-i18n="demo_filter_all">Tất cả</option>
+              <option value="uav">UAV</option>
+              <option value="bird">Bird</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="demo-search-input">ID</label>
+            <input id="demo-search-input" type="text" data-i18n-placeholder="demo_search_placeholder" />
+          </div>
+          <div class="field grow">
+            <label for="demo-sample-select" data-i18n="demo_sample_label"></label>
+            <select id="demo-sample-select" class="mono"></select>
+          </div>
+        </div>
+
+        <!-- Upload & Validator Fault Pane -->
+        <div id="demo-upload-pane" class="hidden">
+          <div id="demo-drop-zone" class="drop-zone">
+            <h4 data-i18n="demo_drop_title"></h4>
+            <p data-i18n="demo_drop_sub"></p>
+            <div style="display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap">
+              <label class="btn btn-primary btn-sm" style="cursor:pointer">
+                <span data-i18n="demo_drop_btn"></span>
+                <input id="demo-file-input" type="file" accept=".csv,.npy,.json" multiple hidden />
+              </label>
+              <label class="small muted">
+                <span data-i18n="demo_fs_npy_label"></span>
+                <input id="demo-npy-fs" type="number" value="10000" min="100" step="100" style="width:92px;margin-left:6px;background:var(--bg-card);border:1px solid var(--border-strong);color:var(--text);padding:5px 7px;border-radius:6px" />
+              </label>
+            </div>
+          </div>
+          <div class="fault-row">
+            <span class="small muted" data-i18n="demo_fault_title"></span>
+            <button class="fault-btn" data-fault-code="mismatch_id">mismatch_id</button>
+            <button class="fault-btn" data-fault-code="invalid_tensor_shape">invalid_tensor_shape</button>
+            <button class="fault-btn" data-fault-code="corrupted_data_nan">corrupted_data_nan</button>
+            <button class="fault-btn" data-fault-code="out_of_range_parameter">out_of_range_parameter</button>
+          </div>
+        </div>
+
+        <!-- Validator Result Banner -->
+        <div id="demo-validator-banner" class="val-banner val-ok"></div>
+
+        <!-- Side-by-Side Comparison -->
+        <div class="small muted" style="margin-bottom:8px;font-weight:600" data-i18n="demo_compare_title"></div>
+        <div id="demo-compare-grid" class="compare-grid"></div>
+
+        <!-- Plot Toolbar -->
+        <div class="plot-toolbar">
+          <div class="plot-toolbar-group">
+            <span class="small muted" data-i18n="demo_view_plots_for"></span>
+            <div class="seg-toggle">
+              <button id="demo-plot-cfg-base" data-i18n="demo_cfg_base"></button>
+              <button id="demo-plot-cfg-adv" class="active" data-i18n="demo_cfg_adv"></button>
+            </div>
+          </div>
+          <div class="plot-toolbar-group">
+            <label class="small muted" for="demo-colormap" data-i18n="demo_colormap"></label>
+            <select id="demo-colormap">
+              <option value="turbo">Turbo</option>
+              <option value="jet">Jet</option>
+              <option value="viridis">Viridis</option>
+            </select>
+            <label class="small muted" for="demo-md-zoom" data-i18n="demo_md_zoom"></label>
+            <select id="demo-md-zoom">
+              <option value="200">200 ms</option>
+              <option value="1000">1000 ms (full)</option>
+            </select>
+            <label class="small muted" for="demo-p4-mode" data-i18n="demo_p4_mode"></label>
+            <select id="demo-p4-mode">
+              <option value="fft" data-i18n="demo_p4_fft"></option>
+              <option value="comb" data-i18n="demo_p4_comb"></option>
+            </select>
+          </div>
+          <div id="demo-hover-readout" class="hover-readout" data-i18n="plot_hover_hint"></div>
+        </div>
+
+        <!-- 4 Synchronized Diagnostic Plots -->
+        <div class="plots-2x2">
+          <div class="plot-box"><canvas id="demo-canvas-raw"></canvas></div>
+          <div class="plot-box"><canvas id="demo-canvas-md"></canvas></div>
+          <div class="plot-box"><canvas id="demo-canvas-pmean"></canvas></div>
+          <div class="plot-box"><canvas id="demo-canvas-p4"></canvas></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 3: INTERACTIVE RADAR SIMULATOR                                 -->
+    <!-- ================================================================== -->
+    <section id="tab-simulator" class="tab-view hidden">
+      <div class="card" style="padding-bottom:14px">
+        <div class="sec-head" style="margin-bottom:10px">
+          <h2 data-i18n="sim_title"></h2>
+          <p data-i18n="sim_sub"></p>
+        </div>
+        <div class="small muted" style="margin-bottom:6px" data-i18n="sim_presets"></div>
+        <div class="case-strip" style="margin-bottom:0">
+          <button class="btn btn-sm" data-sim-preset="std_uav" data-i18n="sim_p_std_uav"></button>
+          <button class="btn btn-sm" data-sim-preset="low_uav" data-i18n="sim_p_low_uav"></button>
+          <button class="btn btn-sm" data-sim-preset="alias_uav" data-i18n="sim_p_alias_uav"></button>
+          <button class="btn btn-sm" data-sim-preset="uav_3b" data-i18n="sim_p_3b_uav"></button>
+          <button class="btn btn-sm" data-sim-preset="bird" data-i18n="sim_p_bird"></button>
+          <button class="btn btn-sm" data-sim-preset="clutter" data-i18n="sim_p_clutter"></button>
+          <button class="btn btn-sm" data-sim-preset="uav_clutter" data-i18n="sim_p_uav_clut"></button>
+        </div>
+      </div>
+
+      <div class="sim-layout">
+        <!-- Left Controls Sidebar -->
+        <aside class="sim-sidebar">
+          <div class="field">
+            <label for="sim-target-type" data-i18n="sim_target_type"></label>
+            <select id="sim-target-type">
+              <option value="uav" data-i18n="sim_t_uav"></option>
+              <option value="bird" data-i18n="sim_t_bird"></option>
+              <option value="clutter" data-i18n="sim_t_clutter"></option>
+            </select>
+          </div>
+
+          <!-- UAV-specific sliders -->
+          <div id="sim-uav-controls" style="display:flex;flex-direction:column;gap:11px">
+            <div class="slider-group">
+              <div class="slider-head"><label for="sim-frot" data-i18n="sim_frot"></label><span id="val-sim-frot" class="mono"></span></div>
+              <input id="sim-frot" type="range" min="40" max="170" step="1" value="110" />
+            </div>
+            <div class="slider-group">
+              <div class="slider-head"><label for="sim-blade-len" data-i18n="sim_blade_len"></label><span id="val-sim-blade-len" class="mono"></span></div>
+              <input id="sim-blade-len" type="range" min="0.08" max="0.16" step="0.01" value="0.12" />
+            </div>
+            <div class="field">
+              <label for="sim-nblades" data-i18n="sim_nblades"></label>
+              <select id="sim-nblades">
+                <option value="2">2 (Baseline / 3C)</option>
+                <option value="3">3 (Tri-blade)</option>
+              </select>
+            </div>
+            <div class="slider-group">
+              <div class="slider-head"><label for="sim-jitter" data-i18n="sim_jitter"></label><span id="val-sim-jitter" class="mono"></span></div>
+              <input id="sim-jitter" type="range" min="0" max="5" step="0.5" value="0" />
+            </div>
+            <label class="check-row">
+              <input id="sim-3b-mode" type="checkbox" />
+              <span data-i18n="sim_3b_mode"></span>
+            </label>
+          </div>
+
+          <!-- Bird-specific sliders -->
+          <div id="sim-bird-controls" class="hidden" style="display:flex;flex-direction:column;gap:11px">
+            <div class="slider-group">
+              <div class="slider-head"><label for="sim-flap-f" data-i18n="sim_flap_f"></label><span id="val-sim-flap-f" class="mono"></span></div>
+              <input id="sim-flap-f" type="range" min="2" max="10" step="0.5" value="5" />
+            </div>
+            <div class="slider-group">
+              <div class="slider-head"><label for="sim-flap-amp" data-i18n="sim_flap_amp"></label><span id="val-sim-flap-amp" class="mono"></span></div>
+              <input id="sim-flap-amp" type="range" min="10" max="55" step="1" value="35" />
+            </div>
+            <div class="slider-group">
+              <div class="slider-head"><label for="sim-wing-len" data-i18n="sim_wing_len"></label><span id="val-sim-wing-len" class="mono"></span></div>
+              <input id="sim-wing-len" type="range" min="0.20" max="0.55" step="0.01" value="0.35" />
+            </div>
+            <div class="field">
+              <label for="sim-bird-pts" data-i18n="sim_bird_pts"></label>
+              <select id="sim-bird-pts">
+                <option value="5">5</option>
+                <option value="7" selected>7</option>
+                <option value="9">9</option>
+              </select>
+            </div>
+          </div>
+
+          <hr style="border:0;border-top:1px solid var(--border);margin:2px 0" />
+
+          <!-- Shared geometry & noise -->
+          <div class="slider-group">
+            <div class="slider-head"><label for="sim-snr" data-i18n="sim_snr"></label><span id="val-sim-snr" class="mono"></span></div>
+            <input id="sim-snr" type="range" min="-10" max="25" step="1" value="10" />
+          </div>
+          <div class="slider-group">
+            <div class="slider-head"><label for="sim-speed" data-i18n="sim_speed"></label><span id="val-sim-speed" class="mono"></span></div>
+            <input id="sim-speed" type="range" min="0" max="20" step="0.5" value="10" />
+          </div>
+          <div class="slider-group">
+            <div class="slider-head"><label for="sim-aspect" data-i18n="sim_aspect"></label><span id="val-sim-aspect" class="mono"></span></div>
+            <input id="sim-aspect" type="range" min="0" max="90" step="1" value="25" />
+          </div>
+          <div class="slider-group">
+            <div class="slider-head"><label for="sim-elev" data-i18n="sim_elev"></label><span id="val-sim-elev" class="mono"></span></div>
+            <input id="sim-elev" type="range" min="0" max="80" step="1" value="15" />
+          </div>
+          <div class="field">
+            <label for="sim-clutter" data-i18n="sim_clutter_lvl"></label>
+            <select id="sim-clutter">
+              <option value="none" data-i18n="sim_clut_none"></option>
+              <option value="low" data-i18n="sim_clut_low"></option>
+              <option value="medium" data-i18n="sim_clut_med"></option>
+              <option value="high" data-i18n="sim_clut_high"></option>
+            </select>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:7px;margin-top:4px">
+            <button id="sim-seed-btn" class="btn btn-sm" data-i18n="sim_seed_btn"></button>
+            <button id="sim-dl-csv" class="btn btn-primary btn-sm" data-i18n="sim_dl_csv"></button>
+            <button id="sim-send-demo" class="btn btn-sm" data-i18n="sim_send_demo"></button>
+          </div>
+        </aside>
+
+        <!-- Right Live Plots Column -->
+        <div>
+          <div id="sim-physics-bar" class="phys-bar"></div>
+          <div id="sim-aliasing-banner" class="alias-banner hidden"></div>
+          <div id="sim-verdict-grid" class="compare-grid"></div>
+
+          <div class="plot-toolbar">
+            <div class="plot-toolbar-group">
+              <span class="small muted" data-i18n="demo_view_plots_for"></span>
+              <div class="seg-toggle">
+                <button id="sim-cfg-base" data-i18n="demo_cfg_base"></button>
+                <button id="sim-cfg-adv" class="active" data-i18n="demo_cfg_adv"></button>
+              </div>
+            </div>
+            <div class="plot-toolbar-group">
+              <select id="sim-colormap">
+                <option value="turbo">Turbo</option>
+                <option value="jet">Jet</option>
+                <option value="viridis">Viridis</option>
+              </select>
+              <select id="sim-p4-mode">
+                <option value="fft" data-i18n="demo_p4_fft"></option>
+                <option value="comb" data-i18n="demo_p4_comb"></option>
+              </select>
+            </div>
+            <div id="sim-hover-readout" class="hover-readout" data-i18n="plot_hover_hint"></div>
+          </div>
+
+          <div class="plots-2x2" style="margin-bottom:14px">
+            <div class="plot-box"><canvas id="sim-canvas-raw"></canvas></div>
+            <div class="plot-box"><canvas id="sim-canvas-md"></canvas></div>
+            <div class="plot-box"><canvas id="sim-canvas-pmean"></canvas></div>
+            <div class="plot-box"><canvas id="sim-canvas-p4"></canvas></div>
+          </div>
+
+          <div class="plot-box wave">
+            <canvas id="sim-canvas-wave"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 4: EVALUATION RESULTS & INTERACTIVE ROC-AUC                    -->
+    <!-- ================================================================== -->
+    <section id="tab-results" class="tab-view hidden">
+      <div class="card">
+        <div class="sec-head">
+          <h2 data-i18n="res_title"></h2>
+          <p data-i18n="res_sub"></p>
+        </div>
+
+        <h3 style="margin:0 0 10px;font-size:15px" data-i18n="res_matrix_title"></h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="res_col_ds"></th>
+                <th data-i18n="res_col_cfg"></th>
+                <th data-i18n="res_col_acc"></th>
+                <th data-i18n="res_col_f1u"></th>
+                <th data-i18n="res_col_f1b"></th>
+                <th data-i18n="res_col_mae"></th>
+                <th data-i18n="res_col_auc"></th>
+                <th data-i18n="res_col_time"></th>
+              </tr>
+            </thead>
+            <tbody id="res-matrix-body"></tbody>
+          </table>
+        </div>
+        <div class="clutter-note-banner" data-i18n="res_clutter_banner"></div>
+      </div>
+
+      <!-- Interactive ROC & T0 Sweep Explorer -->
+      <div class="card">
+        <div class="sec-head">
+          <h2 data-i18n="res_explorer_title"></h2>
+        </div>
+
+        <div class="t0-control-bar">
+          <div class="field" style="min-width:290px">
+            <label for="res-run-select" data-i18n="res_select_run"></label>
+            <select id="res-run-select"></select>
+          </div>
+          <div class="t0-slider-wrap">
+            <div class="slider-head">
+              <label for="res-t0-slider" data-i18n="res_t0_slider"></label>
+              <span id="res-t0-val" class="mono">1464.8 Hz</span>
+            </div>
+            <input id="res-t0-slider" type="range" min="0" max="8500" step="10" value="1464.8" />
+            <div id="res-safe-band" class="small" style="margin-top:4px"></div>
+          </div>
+          <button id="res-t0-reset" class="btn btn-sm" data-i18n="res_t0_reset"></button>
+        </div>
+
+        <div class="results-top-grid">
+          <div class="plot-box tall"><canvas id="res-canvas-roc"></canvas></div>
+          <div class="plot-box tall"><canvas id="res-canvas-sweep"></canvas></div>
+          <div class="plot-box" style="padding:14px">
+            <div class="small muted" style="font-weight:700;margin-bottom:8px" data-i18n="res_live_cm"></div>
+            <div id="res-cm-box"></div>
+          </div>
+        </div>
+
+        <div class="plots-2x2">
+          <div class="plot-box">
+            <canvas id="res-canvas-scatter"></canvas>
+            <div id="res-scatter-tooltip" class="hover-readout" style="min-height:18px;padding:4px 8px 0"></div>
+          </div>
+          <div class="plot-box"><canvas id="res-canvas-accsnr"></canvas></div>
+        </div>
+      </div>
+
+      <!-- Per-sample Table -->
+      <div class="card">
+        <div class="source-bar">
+          <h3 style="margin:0;font-size:15.5px" data-i18n="res_table_title"></h3>
+          <select id="res-table-filter" style="background:var(--bg-soft);border:1px solid var(--border-strong);color:var(--text);padding:6px 10px;border-radius:8px;font-size:12.5px">
+            <option value="all" data-i18n="demo_filter_all">All</option>
+            <option value="uav">UAV</option>
+            <option value="bird">Bird</option>
+            <option value="errors">Errors Only</option>
+          </select>
+        </div>
+        <div class="scroll-table">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Sample ID</th>
+                <th>SNR (dB)</th>
+                <th>True</th>
+                <th>Predicted</th>
+                <th>B_mD (Hz)</th>
+                <th>True f_rot</th>
+                <th>Est f_rot</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="res-samples-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Official Matplotlib Figures Gallery -->
+      <div class="card">
+        <div class="sec-head">
+          <h2 data-i18n="res_figures_title"></h2>
+          <p data-i18n="res_figures_sub"></p>
+        </div>
+        <div id="res-figures-grid" class="figures-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer" data-i18n="footer_text"></footer>
+
+  <!-- Lightbox Modal for Official Figures -->
+  <div id="figure-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <img id="figure-modal-img" src="" alt="" />
+      <div class="modal-foot">
+        <strong id="figure-modal-cap"></strong>
+        <button id="figure-modal-close" class="btn btn-sm">Close ✕</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

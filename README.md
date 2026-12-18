@@ -184,6 +184,22 @@ python src/algorithm/run_detection.py --input data/3B/eval/STR_20261216_101.npy 
        --config configs/stft_advanced.json --output artifacts/predictions_3B/STR_20261216_101.json
 ```
 
+### 6. Interactive Web Showcase (100% Static — GitHub Pages)
+Trang web tĩnh trực quan hóa toàn bộ dự án (chạy thuật toán DSP thật 1:1 với Python ngay trên trình duyệt bằng Web Worker, hỗ trợ song ngữ **Việt – Anh**, **Dark / Light Projector**, upload `.csv` / `.npy`, 4 mã lỗi Validator, Mô phỏng Radar 3D trực tiếp và Khám phá ROC–AUC):
+
+- **Link GitHub Pages:** `https://t2uh-er.github.io/C-UAS-radar-detection/` *(kích hoạt 1 lần tại Repo Settings → Pages → Source: **GitHub Actions**)*
+- **Xem trước cục bộ & cập nhật dữ liệu web:**
+```bash
+# Đóng gói lại dữ liệu web từ configs/, data/, artifacts/, GROUP_INFO.md
+python src/web/build_static_data.py
+
+# Kiểm chứng đối chiếu số học 1:1 giữa JS trình duyệt và Python (240 lượt)
+python src/web/verify_dsp_parity.py
+
+# Chạy HTTP server xem trước cục bộ → http://localhost:8080
+python -m http.server -d web 8080
+```
+
 ---
 
 ## Tài liệu liên quan
